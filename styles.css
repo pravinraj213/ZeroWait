@@ -56,7 +56,12 @@
   color-scheme: dark;
 }
 
-.zerowait-button { position: relative; transition: opacity 150ms ease; }
+.zerowait-button { position: relative; display: inline-flex; gap: 6px; align-items: center; min-height: 30px; padding: 4px 9px !important; border: 1px solid var(--zw-border, #e5e7eb) !important; border-radius: 6px !important; transition: opacity 150ms ease; }
+.zerowait-button-icon { position: relative; display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; }
+.zerowait-button-icon[hidden] { display: none; }
+.zerowait-button-icon svg { display: block; width: 13px; height: 15px; }
+.zerowait-button-label { font-size: 12px; }
+.zerowait-button-shortcut { color: currentColor; opacity: .65; font-size: 10px; line-height: 1; font-family: inherit; }
 .zerowait-button:disabled { opacity: .45; cursor: wait; }
 .zerowait-button:focus-visible { outline: 2px solid #7199d2; outline-offset: 2px; }
 .zerowait-results, .zerowait-results * { box-sizing: border-box; }
@@ -143,16 +148,28 @@
 .zerowait-summary.failure, .zerowait-test-case.failed .zerowait-icon { color: var(--zw-danger); }
 .zerowait-summary.unknown, .zerowait-test-case.unknown .zerowait-icon { color: var(--zw-warning); }
 .zerowait-summary-detail { display: flex; gap: 12px; align-items: center; font-size: 12px; color: var(--zw-muted); }
+.zerowait-local-note { margin: 0; color: var(--zw-muted); font-size: 11px; }
+.zerowait-result-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--zw-border); }
+.zerowait-result-tools button { border: 0; background: transparent; color: var(--zw-muted); font-size: 11px; cursor: pointer; }
+.zerowait-result-tools button:hover { color: var(--zw-text); }
+.zerowait-case-tools { display: flex; gap: 10px; }
 .zerowait-summary-time { padding-left: 12px; border-left: 1px solid var(--zw-border); font-variant-numeric: tabular-nums; }
 .zerowait-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--zw-border) transparent; }
 .zerowait-test-cases { padding: 8px 16px; }
+.zerowait-test-case { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; }
 .zerowait-test-case + .zerowait-test-case { border-top: 1px solid var(--zw-border); }
 .zerowait-test-header {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 46px;
+  width: 100%;
   padding: 8px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--zw-text);
+  text-align: left;
   border-radius: 5px;
   font-weight: 500;
   cursor: pointer;
@@ -166,7 +183,8 @@
 .zerowait-time ~ .zerowait-expand-icon { margin-left: 2px; }
 .zerowait-test-case.collapsed .zerowait-expand-icon { transform: rotate(-90deg); }
 .zerowait-test-case.collapsed .zerowait-test-body { display: none; }
-.zerowait-test-body { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 2px 4px 16px; }
+.zerowait-test-case[hidden] { display: none; }
+.zerowait-test-body { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 2px 4px 16px; }
 .zerowait-io { min-width: 0; }
 .zerowait-io:first-child, .zerowait-io:last-child:nth-child(even) { grid-column: 1 / -1; }
 .zerowait-label { display: flex; align-items: center; justify-content: space-between; min-height: 28px; gap: 8px; color: var(--zw-muted); font-size: 11px; font-weight: 500; }
@@ -218,12 +236,15 @@
 .zerowait-custom-run-btn:hover { opacity: .85; }
 .zerowait-custom-clear-btn { background: transparent; color: var(--zw-muted); }
 .zerowait-custom-clear-btn:hover { background: var(--zw-hover); color: var(--zw-text); }
-.zerowait-delete-custom-btn { margin-left: 2px; }
+.zerowait-delete-custom-btn { position: absolute; top: 9px; right: 34px; }
+.zerowait-custom-case .zerowait-test-header { padding-right: 64px; }
+.zerowait-test-case { position: relative; }
 .zerowait-delete-custom-btn:hover { color: var(--zw-danger); background: var(--zw-danger-bg); }
 .zerowait-progress-bar { display: none; position: absolute; bottom: 0; left: 0; right: 0; height: 2px; background: var(--zw-border); }
 .zerowait-progress-fill { height: 100%; background: var(--zw-success); }
 .zerowait-results.minimized { width: auto; }
 .zerowait-results.minimized .zerowait-summary,
+.zerowait-results.minimized .zerowait-result-tools,
 .zerowait-results.minimized .zerowait-content,
 .zerowait-results.minimized .zerowait-error-message,
 .zerowait-results.minimized .zerowait-full-title,
@@ -233,6 +254,8 @@
 .zerowait-results.minimized .zerowait-progress-bar { display: block; }
 .zerowait-header[data-summary-class="failure"] .zerowait-progress-fill { background: var(--zw-danger); }
 .zerowait-header[data-summary-class="unknown"] .zerowait-progress-fill { background: var(--zw-warning); }
+.zerowait-header { cursor: grab; touch-action: none; }
+.zerowait-header:active { cursor: grabbing; }
 @media (max-width: 520px) {
   .zerowait-results { right: 12px; bottom: 12px; width: calc(100vw - 24px); max-width: calc(100vw - 24px); }
   .zerowait-header { padding: 12px; gap: 8px; }

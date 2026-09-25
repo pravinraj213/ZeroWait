@@ -25,6 +25,8 @@ class ZeroWait {
     this.customTestEditorState = new Map(); // Remember explicit editor toggles per problem
     this.bridgeRequestId = 0;
     this.buttonSearchStarted = Date.now();
+    this.showFailedOnly = false;
+    this.panelPosition = null;
   }
 
   init() {
@@ -154,11 +156,11 @@ class ZeroWait {
     button.setAttribute('aria-label', 'Test');
     button.title = 'Test (Alt+Enter)';
     button.innerHTML = `
-      <div class="relative text-[16px] leading-[normal] p-0.5 before:block before:h-4 before:w-4 text-text-secondary dark:text-text-secondary">
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" height="1em" width="0.875em" class="absolute h-[1em] -translate-x-1/2 -translate-y-1/2 align-[-0.125em] left-1/2 top-1/2" fill="currentColor">
+      <span class="zerowait-button-icon" aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" fill="currentColor">
           <path d="M437.2 403.5L320 215V64h8c13.3 0 24-10.7 24-24V24c0-13.3-10.7-24-24-24H120c-13.3 0-24 10.7-24 24v16c0 13.3 10.7 24 24 24h8v151L10.8 403.5C-18.5 450.6 15.3 512 70.9 512h306.2c55.7 0 89.4-61.5 60.1-108.5zM137.9 320l48.2-77.6c3.7-5.2 5.8-11.6 5.8-18.4V64h64v160c0 6.9 2.2 13.2 5.8 18.4l48.2 77.6h-172z"/>
         </svg>
-      </div>
+      </span><span class="zerowait-button-label">Test</span><kbd class="zerowait-button-shortcut">Alt+↵</kbd>
     `;
     button.addEventListener('click', () => this.handleButtonClick());
     
@@ -201,6 +203,7 @@ class ZeroWait {
     this.resultsPanel.className = 'zerowait-results hidden';
     this.resultsPanel.setAttribute('role', 'region');
     this.resultsPanel.setAttribute('aria-label', 'ZeroWait test results');
+    this.resultsPanel.tabIndex = -1;
     document.body.appendChild(this.resultsPanel);
 
     // Use capture phase to intercept Alt+Enter before Monaco editor gets it
@@ -213,6 +216,7 @@ class ZeroWait {
       } else if (event.key === 'Escape' && !this.resultsPanel.classList.contains('hidden')) {
         event.preventDefault();
         this.resultsPanel.classList.add('hidden');
+        this.quickRunButton?.focus();
       }
     }, true);
   }
@@ -228,20 +232,32 @@ class ZeroWait {
 
     if (this.isRunning) {
       button.disabled = true;
-      button.setAttribute('aria-label', 'Running...');
-      button.title = 'Running...';
+      button.setAttribute('aria-label', 'Running tests');
+      button.title = 'Running tests…';
+      button.querySelector('.zerowait-button-label').textContent = 'Running…';
+      button.querySelector('.zerowait-button-shortcut').textContent = '';
+      button.querySelector('.zerowait-button-icon').hidden = false;
     } else if (this.runtimeState === 'ready') {
       button.disabled = false;
       button.setAttribute('aria-label', 'Test');
       button.title = 'Test (Alt+Enter)';
+      button.querySelector('.zerowait-button-label').textContent = 'Test';
+      button.querySelector('.zerowait-button-shortcut').textContent = 'Alt+↵';
+      button.querySelector('.zerowait-button-icon').hidden = false;
     } else if (this.runtimeState === 'failed') {
       button.disabled = false;
       button.setAttribute('aria-label', 'Retry');
       button.title = 'Retry';
+      button.querySelector('.zerowait-button-label').textContent = 'Retry';
+      button.querySelector('.zerowait-button-shortcut').textContent = '';
+      button.querySelector('.zerowait-button-icon').hidden = true;
     } else {
       button.disabled = true;
-      button.setAttribute('aria-label', 'Loading...');
-      button.title = 'Loading Python...';
+      button.setAttribute('aria-label', 'Preparing Python runtime');
+      button.title = 'Preparing Python…';
+      button.querySelector('.zerowait-button-label').textContent = 'Preparing…';
+      button.querySelector('.zerowait-button-shortcut').textContent = '';
+      button.querySelector('.zerowait-button-icon').hidden = false;
     }
   }
 
@@ -391,16 +407,15 @@ class ZeroWait {
   textAfterLabel(label) {
     let text = '';
     for (let node = label.nextSibling; node; node = node.nextSibling) {
-      if (node.nodeType === Node.ELEMENT_NODE && ['STRONG', 'B', 'BR'].includes(node.tagName)) break;
-      const chunk = node.textContent || '';
-      const newline = chunk.indexOf('\n');
-      if (newline >= 0 && (text + chunk.slice(0, newline)).trim()) {
-        text += chunk.slice(0, newline);
-        break;
+      if (node.nodeType === Node.ELEMENT_NODE && ['STRONG', 'B'].includes(node.tagName)) break;
+      if (node.nodeType === Node.ELEMENT_NODE && node.tagName === 'BR') {
+        text += '\n';
+        continue;
       }
+      const chunk = node.textContent || '';
       text += chunk;
     }
-    return text.replace(/ /g, ' ').trim();
+    return text.replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
   }
 
   async buildTestCases() {
@@ -411,6 +426,7 @@ class ZeroWait {
     }
     
     const baseTestCases = problem ? this.testCasesFromMetadata(problem) : this.testCasesFromPage();
+    if (!baseTestCases.length) throw new Error('No visible example test cases were found for this problem.');
     
     const customTest = this.customTestCases.get(slug);
     if (customTest) baseTestCases.push(this.createCustomTestCase(customTest, problem));
@@ -545,10 +561,10 @@ class ZeroWait {
       // Fall through to the lenient parser.
     }
     // "2, nums = [1,2,_]": LeetCode only judges the array prefix, so drop the "_" placeholders.
-    const prefix = text.match(/^\s*-?\d+\s*,\s*\w+\s*=\s*(\[[\s\S]*\])\s*$/);
+    const prefix = text.match(/^\s*(-?\d+)\s*(?:,|\s)\s*\w+\s*=\s*(\[[\s\S]*\])\s*$/);
     if (prefix) {
       try {
-        return { known: true, value: JSON.parse(prefix[1].replace(/,?\s*_\s*/g, '').replace(/\[\s*,/, '[')), raw: text };
+        return { known: true, value: JSON.parse(prefix[2].replace(/,?\s*_\s*/g, '').replace(/\[\s*,/, '[')), returnCount: Number(prefix[1]), raw: text };
       } catch {
         // Fall through to the lenient parser.
       }
@@ -681,7 +697,8 @@ class ZeroWait {
       let status;
       if (result.error) status = 'failed';
       else if (!expected.known) status = 'unknown';
-      else status = this.matches(result.actual, expected.value, testCase.anyOrder) ? 'passed' : 'failed';
+      else status = (expected.returnCount === undefined || result.returnCount === expected.returnCount) &&
+        this.matches(result.actual, expected.value, testCase.anyOrder) ? 'passed' : 'failed';
       return { ...result, status };
     });
   }
@@ -689,18 +706,18 @@ class ZeroWait {
   matches(actual, expected, anyOrder) {
     if (this.deepEqual(actual, expected)) return true;
     if (!anyOrder || !Array.isArray(actual) || !Array.isArray(expected)) return false;
-    return this.deepEqual(this.canonical(actual, false), this.canonical(expected, false)) ||
-      this.deepEqual(this.canonical(actual, true), this.canonical(expected, true));
+    return this.unorderedEqual(actual, expected);
   }
 
-  canonical(value, deep) {
-    if (!Array.isArray(value)) return value;
-    const items = deep ? value.map((item) => this.canonical(item, true)) : value.slice();
-    return items.sort((a, b) => {
-      const x = JSON.stringify(a);
-      const y = JSON.stringify(b);
-      return x < y ? -1 : x > y ? 1 : 0;
-    });
+  unorderedEqual(actual, expected) {
+    if (!Array.isArray(actual) || !Array.isArray(expected) || actual.length !== expected.length) return false;
+    const unmatched = expected.slice();
+    for (const item of actual) {
+      const matchIndex = unmatched.findIndex((candidate) => this.deepEqual(item, candidate));
+      if (matchIndex < 0) return false;
+      unmatched.splice(matchIndex, 1);
+    }
+    return unmatched.length === 0;
   }
 
   deepEqual(a, b) {
@@ -727,8 +744,8 @@ class ZeroWait {
     const totalTime = results.reduce((sum, r) => sum + (r.timeMs || 0), 0);
     const summaryClass = failCount > 0 ? 'failure' : passCount === results.length ? 'success' : 'unknown';
     const summaryText = failCount > 0
-      ? (results.some((r) => r.error) ? 'Runtime Error' : 'Wrong Answer')
-      : passCount === results.length ? 'Accepted' : 'Check Manually';
+      ? (results.some((r) => r.error) ? 'Runtime error' : 'Some examples failed')
+      : passCount === results.length ? 'All visible examples passed' : 'Review results';
     
     // Status icon SVG - simple and clean like LeetCode
     const statusIcon = failCount > 0 
@@ -737,7 +754,7 @@ class ZeroWait {
       ? '<svg viewBox="0 0 16 16" fill="currentColor" style="width:0.875rem;height:0.875rem;display:inline-block;vertical-align:middle;margin-right:0.25rem"><path d="M13.854 3.646a.5.5 0 0 1 0 .708l-7 7a.5.5 0 0 1-.708 0l-3.5-3.5a.5.5 0 1 1 .708-.708L6.5 10.293l6.646-6.647a.5.5 0 0 1 .708 0z"/></svg>'
       : '<svg viewBox="0 0 16 16" fill="currentColor" style="width:0.875rem;height:0.875rem;display:inline-block;vertical-align:middle;margin-right:0.25rem"><path d="M8.982 1.566a1.13 1.13 0 0 0-1.96 0L.165 13.233c-.457.778.091 1.767.98 1.767h13.713c.889 0 1.438-.99.98-1.767L8.982 1.566zM8 5c.535 0 .954.462.9.995l-.35 3.507a.552.552 0 0 1-1.1 0L7.1 5.995A.905.905 0 0 1 8 5zm.002 6a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/></svg>';
     
-    const miniSummary = `${statusIcon}${summaryText} · ${passCount}/${results.length} · ${this.formatTime(totalTime)}`;
+    const miniSummary = `${statusIcon}${passCount}/${results.length} visible examples · ${this.formatTime(totalTime)}`;
     
     // Progress bar
     const progressPercent = (passCount / results.length) * 100;
@@ -749,7 +766,7 @@ class ZeroWait {
 
     let html = `
       <div class="zerowait-header" data-summary-class="${summaryClass}">
-        <h3><span class="zerowait-mini-summary">${miniSummary}</span><span class="zerowait-full-title"><span class="zerowait-brand">ZeroWait</span><span class="zerowait-title-divider" aria-hidden="true"></span>Test results<span class="zerowait-local-badge">Local</span></span></h3>
+        <h3><span class="zerowait-mini-summary">${miniSummary}</span><span class="zerowait-full-title"><span class="zerowait-brand">ZeroWait</span><span class="zerowait-title-divider" aria-hidden="true"></span>Test results<span class="zerowait-local-badge">Local check</span></span></h3>
         <div class="zerowait-header-actions">
           <button class="zerowait-minimize" aria-label="Minimize">−</button>
           <button class="zerowait-close" aria-label="Close">×</button>
@@ -758,7 +775,12 @@ class ZeroWait {
       </div>
       <div class="zerowait-summary ${summaryClass}" role="status">
         <span class="zerowait-summary-status">${statusIcon}${summaryText}</span>
-        <span class="zerowait-summary-detail"><span>${passCount} of ${results.length} passed</span><span class="zerowait-summary-time">${this.formatTime(totalTime)}</span></span>
+        <span class="zerowait-summary-detail"><span>${passCount} of ${results.length} visible examples passed</span><span class="zerowait-summary-time">${this.formatTime(totalTime)}</span></span>
+        <p class="zerowait-local-note">This checks visible examples locally. LeetCode’s hidden tests still determine submission results.</p>
+      </div>
+      <div class="zerowait-result-tools">
+        <button type="button" class="zerowait-filter-btn" aria-pressed="${this.showFailedOnly}">${this.showFailedOnly ? 'Show all cases' : 'Show failed only'}</button>
+        <span class="zerowait-case-tools"><button type="button" class="zerowait-expand-all">Expand all</button><button type="button" class="zerowait-collapse-all">Collapse all</button></span>
       </div>
       <div class="zerowait-content">
       <div class="zerowait-test-cases">
@@ -800,6 +822,12 @@ class ZeroWait {
         const actualValue = JSON.stringify(result.actual);
         const expectedKnown = result.expected.known;
         const expectedValue = expectedKnown ? JSON.stringify(result.expected.value) : result.expected.raw || '(not available)';
+
+        if (result.expected.returnCount !== undefined && result.returnCount !== undefined &&
+            result.returnCount !== result.expected.returnCount) {
+          body += block('Returned count', String(result.returnCount), 'zerowait-error');
+          body += block('Expected count', String(result.expected.returnCount), 'zerowait-error');
+        }
         
         // Use diff highlighting for failed tests where we know the expected value
         if (result.status === 'failed' && expectedKnown) {
@@ -826,16 +854,15 @@ class ZeroWait {
       const statusLabel = { passed: 'Passed', failed: 'Failed', unknown: 'Review' }[result.status];
       html += `
         <div class="zerowait-test-case ${result.status} ${expanded ? '' : 'collapsed'} ${isCustom ? 'zerowait-custom-case' : ''}">
-          <div class="zerowait-test-header" role="button" tabindex="0" aria-expanded="${expanded}">
+          <button type="button" class="zerowait-test-header" aria-expanded="${expanded}">
             ${icons[result.status]}
             <span>${caseLabel}</span>
             <span class="zerowait-case-status">${statusLabel}</span>
             ${result.error ? '' : `<span class="zerowait-time">${this.formatTime(result.timeMs)}</span>`}
-            ${deleteBtn}
             <svg class="zerowait-expand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="6 9 12 15 18 9"></polyline>
             </svg>
-          </div>
+          </button>${deleteBtn}
           <div class="zerowait-test-body">${body}</div>
         </div>
       `;
@@ -850,16 +877,16 @@ class ZeroWait {
           <span>Custom test case</span>
         </button>
         <div id="zerowait-custom-editor" class="zerowait-custom-container" hidden>
-          <p id="zerowait-custom-help" class="zerowait-custom-help">One JSON value per line, in parameter order.</p>
+          <p id="zerowait-custom-help" class="zerowait-custom-help">Enter one JSON value per line in the order shown by the function signature.</p>
           <div class="zerowait-custom-field">
             <label class="zerowait-custom-label" for="zerowait-custom-input">Input</label>
             <textarea id="zerowait-custom-input" class="zerowait-custom-input" placeholder="[1,2,3]&#10;4" rows="3" spellcheck="false" aria-describedby="zerowait-custom-help zerowait-custom-error"></textarea>
           </div>
           <div class="zerowait-custom-field">
-            <label class="zerowait-custom-label" for="zerowait-custom-expected">Expected <span>(optional)</span></label>
+            <label class="zerowait-custom-label" for="zerowait-custom-expected">Expected output <span>(optional; enter null to expect a null result)</span></label>
             <textarea id="zerowait-custom-expected" class="zerowait-custom-expected" placeholder="Leave blank to inspect the output" rows="2" spellcheck="false" aria-describedby="zerowait-expected-help zerowait-custom-error"></textarea>
           </div>
-          <p id="zerowait-expected-help" class="zerowait-custom-help">Expected output is optional. Without it, review the result manually.</p>
+          <p id="zerowait-expected-help" class="zerowait-custom-help">Leave blank to inspect the output without automatic comparison.</p>
           <p id="zerowait-custom-error" class="zerowait-custom-error" role="alert" hidden></p>
           <div class="zerowait-custom-actions">
             <button class="zerowait-custom-run-btn" aria-label="Run all tests including custom test">
@@ -886,22 +913,31 @@ class ZeroWait {
           <button class="zerowait-close" aria-label="Close">×</button>
         </div>
       </div>
-      <div class="zerowait-error-message">${this.escapeHtml(errorMessage)}</div>
+      <div class="zerowait-error-message" role="alert">${this.escapeHtml(errorMessage)}</div>
     `);
   }
 
   showPanel(html, results = null) {
     if (!this.resultsPanel) return;
     this.resultsPanel.innerHTML = html;
+    if (this.panelPosition) {
+      this.resultsPanel.style.left = `${this.panelPosition.left}px`;
+      this.resultsPanel.style.top = `${this.panelPosition.top}px`;
+      this.resultsPanel.style.right = 'auto';
+      this.resultsPanel.style.bottom = 'auto';
+    }
     
     this.resultsPanel.querySelector('.zerowait-close')?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.resultsPanel.classList.add('hidden');
+      this.quickRunButton?.focus();
     });
     
     this.resultsPanel.querySelector('.zerowait-minimize')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      this.resultsPanel.classList.toggle('minimized');
+      const minimized = this.resultsPanel.classList.toggle('minimized');
+      e.currentTarget.setAttribute('aria-label', minimized ? 'Restore panel' : 'Minimize');
+      e.currentTarget.title = minimized ? 'Restore panel' : 'Minimize';
     });
     
     // Handle inline custom test input
@@ -921,9 +957,11 @@ class ZeroWait {
       if (problem) {
         const meta = problem.meta;
         help.textContent = meta.systemdesign || meta.classname
-          ? 'Two JSON lines: operations first, then their argument arrays.'
-          : 'One JSON value per line: ' + (meta.params || []).map(p => p.name + ' (' + p.type + ')').join(', ') + '.';
+          ? `Design problem format: ${meta.classname || 'class name'} operations array on line 1, argument arrays on line 2.`
+          : 'Enter one JSON value per line, in this order: ' + (meta.params || []).map(p => `${p.name} (${p.type})`).join(', ') + '.';
         customInput.placeholder = problem.examples?.[0] || problem.exampleText || '';
+      } else {
+        help.textContent = 'Metadata is unavailable. Enter JSON values for a standard function; design problems and typed nodes may need problem metadata.';
       }
       const setExpanded = (expanded, remember = false) => {
         if (remember) this.customTestEditorState.set(slug, expanded);
@@ -1036,23 +1074,52 @@ class ZeroWait {
         this.resultsPanel.classList.remove('minimized');
       }
     });
+    header?.addEventListener('pointerdown', (event) => {
+      if (event.target.closest('button')) return;
+      const rect = this.resultsPanel.getBoundingClientRect();
+      const offsetX = event.clientX - rect.left;
+      const offsetY = event.clientY - rect.top;
+      const move = (moveEvent) => {
+        const left = Math.max(8, Math.min(window.innerWidth - this.resultsPanel.offsetWidth - 8, moveEvent.clientX - offsetX));
+        const top = Math.max(8, Math.min(window.innerHeight - 48, moveEvent.clientY - offsetY));
+        this.panelPosition = { left, top };
+        Object.assign(this.resultsPanel.style, { left: `${left}px`, top: `${top}px`, right: 'auto', bottom: 'auto' });
+      };
+      const stop = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', stop);
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', stop, { once: true });
+    });
     
+    this.resultsPanel.querySelector('.zerowait-filter-btn')?.addEventListener('click', (event) => {
+      this.showFailedOnly = !this.showFailedOnly;
+      event.currentTarget.setAttribute('aria-pressed', String(this.showFailedOnly));
+      event.currentTarget.textContent = this.showFailedOnly ? 'Show all cases' : 'Show failed only';
+      this.resultsPanel.querySelectorAll('.zerowait-test-case').forEach((testCase) => {
+        testCase.hidden = this.showFailedOnly && !testCase.classList.contains('failed') && !testCase.classList.contains('unknown');
+      });
+    });
+    this.resultsPanel.querySelector('.zerowait-expand-all')?.addEventListener('click', () => {
+      this.resultsPanel.querySelectorAll('.zerowait-test-case').forEach((testCase) => {
+        testCase.classList.remove('collapsed');
+        testCase.querySelector('.zerowait-test-header')?.setAttribute('aria-expanded', 'true');
+      });
+    });
+    this.resultsPanel.querySelector('.zerowait-collapse-all')?.addEventListener('click', () => {
+      this.resultsPanel.querySelectorAll('.zerowait-test-case').forEach((testCase) => {
+        testCase.classList.add('collapsed');
+        testCase.querySelector('.zerowait-test-header')?.setAttribute('aria-expanded', 'false');
+      });
+    });
+
     // Add collapsible test case handlers
     this.resultsPanel.querySelectorAll('.zerowait-test-header').forEach((header) => {
       header.addEventListener('click', (e) => {
-        // Don't collapse if clicking delete button
-        if (e.target.closest('.zerowait-delete-custom-btn')) return;
-        
         const testCase = e.currentTarget.closest('.zerowait-test-case');
         testCase.classList.toggle('collapsed');
         e.currentTarget.setAttribute('aria-expanded', !testCase.classList.contains('collapsed'));
-      });
-      header.addEventListener('keydown', (e) => {
-        if (e.target !== e.currentTarget) return;
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          e.currentTarget.click();
-        }
       });
     });
     
@@ -1076,7 +1143,14 @@ class ZeroWait {
         try {
           await navigator.clipboard.writeText(unescaped);
           btn.classList.add('copied');
-          setTimeout(() => btn.classList.remove('copied'), 2000);
+          btn.setAttribute('aria-label', 'Copied');
+          btn.title = 'Copied';
+          setTimeout(() => {
+            btn.classList.remove('copied');
+            const label = btn.closest('.zerowait-io')?.querySelector('.zerowait-label')?.textContent.trim() || 'value';
+            btn.setAttribute('aria-label', `Copy ${label}`);
+            btn.title = 'Copy';
+          }, 2000);
         } catch (error) {
           console.error('[ZeroWait] Copy failed:', error);
         }
@@ -1084,6 +1158,11 @@ class ZeroWait {
     });
     
     this.resultsPanel.classList.remove('hidden');
+    this.resultsPanel.querySelectorAll('.zerowait-test-case').forEach((testCase) => {
+      testCase.hidden = this.showFailedOnly && !testCase.classList.contains('failed') && !testCase.classList.contains('unknown');
+    });
+    if (Array.isArray(results)) this.resultsPanel.querySelector('.zerowait-filter-btn')?.setAttribute('aria-pressed', String(this.showFailedOnly));
+    this.resultsPanel.focus({ preventScroll: true });
   }
 
   unescapeHtml(text) {

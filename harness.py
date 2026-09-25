@@ -262,8 +262,9 @@ def _run_function(ns, spec):
     elapsed = (time.perf_counter() - start) * 1000
 
     if result is None and spec.get("returnType") in ("ListNode", "TreeNode"):
-        return [], elapsed
+        return [], elapsed, None
 
+    returned = None
     output_index = spec.get("outputIndex")
     if spec.get("returnType") == "void" or output_index is not None:
         returned = result
@@ -274,7 +275,7 @@ def _run_function(ns, spec):
     elif result is None and not spec.get("returnType") and args:
         # Without metadata, assume LeetCode's in-place convention.
         result = args[0]
-    return _to_json(result), elapsed
+    return _to_json(result), elapsed, returned if spec.get("outputSize") == "ret" else None
 
 
 def _run_design(ns, spec):
@@ -314,9 +315,11 @@ def zw_run(user_code, spec_json):
         if spec.get("mode") == "design":
             actual, elapsed = _run_design(ns, spec)
         else:
-            actual, elapsed = _run_function(ns, spec)
+            actual, elapsed, return_count = _run_function(ns, spec)
         response["actual"] = actual
         response["timeMs"] = elapsed
+        if spec.get("outputSize") == "ret":
+            response["returnCount"] = return_count
     except _Unsupported as exc:
         response["error"] = str(exc)
     except RecursionError:

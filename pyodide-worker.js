@@ -45,6 +45,7 @@ function runTests(userCode, testCases) {
       result.stdout = output.stdout;
       result.error = output.error;
       result.timeMs = output.timeMs;
+      result.returnCount = output.returnCount;
     } catch (error) {
       result.error = String(error.message || error);
     }

@@ -109,6 +109,7 @@
 }
 .zerowait-header h3 { margin: 0; min-width: 0; font-size: 12px; font-weight: 400; color: var(--zw-muted); }
 .zerowait-full-title { display: flex; align-items: center; gap: 10px; }
+.zerowait-full-title, .zerowait-local-badge { -webkit-user-select: none; user-select: none; }
 .zerowait-brand { font-size: 13px; font-weight: 650; letter-spacing: -.3px; color: var(--zw-text); }
 .zerowait-title-divider { height: 14px; width: 1px; background: var(--zw-border); }
 .zerowait-local-badge, .zerowait-custom-badge {
@@ -121,7 +122,7 @@
 }
 .zerowait-mini-summary { display: none; }
 .zerowait-header-actions { display: flex; gap: 4px; flex-shrink: 0; }
-.zerowait-minimize, .zerowait-close,
+.zerowait-reset-position, .zerowait-minimize, .zerowait-close,
 .zerowait-copy-btn, .zerowait-delete-custom-btn {
   display: inline-flex;
   align-items: center;
@@ -135,9 +136,11 @@
   color: var(--zw-muted);
   transition: background 150ms ease, color 150ms ease;
 }
+.zerowait-results .zerowait-reset-position svg { display: block; width: 15px; height: 15px; }
 .zerowait-results .zerowait-minimize, .zerowait-results .zerowait-close { font-size: 20px; line-height: 1; }
-.zerowait-minimize:hover, .zerowait-close:hover,
+.zerowait-reset-position:hover, .zerowait-minimize:hover, .zerowait-close:hover,
 .zerowait-copy-btn:hover, .zerowait-delete-custom-btn:hover { background: var(--zw-hover); color: var(--zw-text); }
+.zerowait-reset-position:active { transform: scale(.94); }
 .zerowait-summary {
   display: flex;
   flex-direction: column;

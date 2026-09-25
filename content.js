@@ -733,6 +733,7 @@ class ZeroWait {
   displayResults(results) {
     const passCount = results.filter((r) => r.status === 'passed').length;
     const failCount = results.filter((r) => r.status === 'failed').length;
+    if (failCount === 0) this.showFailedOnly = false;
     const totalTime = results.reduce((sum, r) => sum + (r.timeMs || 0), 0);
     const summaryClass = failCount > 0 ? 'failure' : passCount === results.length ? 'success' : 'unknown';
     const summaryText = failCount > 0
@@ -760,6 +761,11 @@ class ZeroWait {
       <div class="zerowait-header" data-summary-class="${summaryClass}">
         <h3><span class="zerowait-mini-summary">${miniSummary}</span><span class="zerowait-full-title"><span class="zerowait-brand">ZeroWait</span><span class="zerowait-title-divider" aria-hidden="true"></span>Test results<span class="zerowait-local-badge">Local check</span></span></h3>
         <div class="zerowait-header-actions">
+          <button type="button" class="zerowait-reset-position" aria-label="Reset panel position" title="Reset position">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 8V4m0 0h4M4 4l5 5"/><path d="M20 16v4m0 0h-4m4 0-5-5"/><path d="M15 9l5-5m0 0v4m0-4h-4"/><path d="M9 15l-5 5m0 0v-4m0 4h4"/>
+            </svg>
+          </button>
           <button class="zerowait-minimize" aria-label="Minimize">−</button>
           <button class="zerowait-close" aria-label="Close">×</button>
         </div>
@@ -771,8 +777,8 @@ class ZeroWait {
         <p class="zerowait-local-note">This checks visible examples locally. LeetCode’s hidden tests still determine submission results.</p>
       </div>
       <div class="zerowait-result-tools">
-        <button type="button" class="zerowait-filter-btn" aria-pressed="${this.showFailedOnly}">${this.showFailedOnly ? 'Show all cases' : 'Show failed only'}</button>
-        <span class="zerowait-case-tools"><button type="button" class="zerowait-expand-all">Expand all</button><button type="button" class="zerowait-collapse-all">Collapse all</button></span>
+        ${failCount > 0 ? `<button type="button" class="zerowait-filter-btn" aria-pressed="${this.showFailedOnly}">${this.showFailedOnly ? 'Show all cases' : 'Show errors only'}</button>` : ''}
+        <span class="zerowait-case-tools"><button type="button" class="zerowait-toggle-cases">Expand all</button></span>
       </div>
       <div class="zerowait-content">
       <div class="zerowait-test-cases">
@@ -901,6 +907,11 @@ class ZeroWait {
       <div class="zerowait-header" data-summary-class="failure">
         <h3><span class="zerowait-mini-summary"><svg viewBox="0 0 16 16" fill="currentColor" style="width:0.875rem;height:0.875rem;display:inline-block;vertical-align:middle;margin-right:0.25rem"><path d="M2.146 2.854a.5.5 0 1 1 .708-.708L8 7.293l5.146-5.147a.5.5 0 0 1 .708.708L8.707 8l5.147 5.146a.5.5 0 0 1-.708.708L8 8.707l-5.146 5.147a.5.5 0 0 1-.708-.708L7.293 8 2.146 2.854z"/></svg>Error</span><span class="zerowait-full-title"><span class="zerowait-brand">ZeroWait</span><span class="zerowait-title-divider" aria-hidden="true"></span>Test error</span></h3>
         <div class="zerowait-header-actions">
+          <button type="button" class="zerowait-reset-position" aria-label="Reset panel position" title="Reset position">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 8V4m0 0h4M4 4l5 5"/><path d="M20 16v4m0 0h-4m4 0-5-5"/><path d="M15 9l5-5m0 0v4m0-4h-4"/><path d="M9 15l-5 5m0 0v-4m0 4h4"/>
+            </svg>
+          </button>
           <button class="zerowait-minimize" aria-label="Minimize">−</button>
           <button class="zerowait-close" aria-label="Close">×</button>
         </div>
@@ -918,6 +929,24 @@ class ZeroWait {
       this.resultsPanel.style.right = 'auto';
       this.resultsPanel.style.bottom = 'auto';
     }
+
+    const updateResetPositionButton = () => {
+      const button = this.resultsPanel.querySelector('.zerowait-reset-position');
+      if (!button) return;
+      button.disabled = !this.panelPosition;
+      button.setAttribute('aria-disabled', String(!this.panelPosition));
+      button.title = this.panelPosition ? 'Reset position' : 'Panel is at its default position';
+    };
+    updateResetPositionButton();
+    this.resultsPanel.querySelector('.zerowait-reset-position')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.panelPosition = null;
+      this.resultsPanel.style.left = '';
+      this.resultsPanel.style.top = '';
+      this.resultsPanel.style.right = '';
+      this.resultsPanel.style.bottom = '';
+      updateResetPositionButton();
+    });
     
     this.resultsPanel.querySelector('.zerowait-close')?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1076,6 +1105,7 @@ class ZeroWait {
         const top = Math.max(8, Math.min(window.innerHeight - 48, moveEvent.clientY - offsetY));
         this.panelPosition = { left, top };
         Object.assign(this.resultsPanel.style, { left: `${left}px`, top: `${top}px`, right: 'auto', bottom: 'auto' });
+        updateResetPositionButton();
       };
       const stop = () => {
         window.removeEventListener('pointermove', move);
@@ -1088,22 +1118,27 @@ class ZeroWait {
     this.resultsPanel.querySelector('.zerowait-filter-btn')?.addEventListener('click', (event) => {
       this.showFailedOnly = !this.showFailedOnly;
       event.currentTarget.setAttribute('aria-pressed', String(this.showFailedOnly));
-      event.currentTarget.textContent = this.showFailedOnly ? 'Show all cases' : 'Show failed only';
+      event.currentTarget.textContent = this.showFailedOnly ? 'Show all cases' : 'Show errors only';
       this.resultsPanel.querySelectorAll('.zerowait-test-case').forEach((testCase) => {
-        testCase.hidden = this.showFailedOnly && !testCase.classList.contains('failed') && !testCase.classList.contains('unknown');
+        testCase.hidden = this.showFailedOnly && !testCase.classList.contains('failed');
       });
     });
-    this.resultsPanel.querySelector('.zerowait-expand-all')?.addEventListener('click', () => {
-      this.resultsPanel.querySelectorAll('.zerowait-test-case').forEach((testCase) => {
-        testCase.classList.remove('collapsed');
-        testCase.querySelector('.zerowait-test-header')?.setAttribute('aria-expanded', 'true');
+    const updateCaseToggle = () => {
+      const cases = Array.from(this.resultsPanel.querySelectorAll('.zerowait-test-case'));
+      const allExpanded = cases.length > 0 && cases.every((testCase) => !testCase.classList.contains('collapsed'));
+      const button = this.resultsPanel.querySelector('.zerowait-toggle-cases');
+      if (!button) return;
+      button.textContent = allExpanded ? 'Collapse all' : 'Expand all';
+      button.setAttribute('aria-label', allExpanded ? 'Collapse all cases' : 'Expand all cases');
+    };
+    this.resultsPanel.querySelector('.zerowait-toggle-cases')?.addEventListener('click', () => {
+      const cases = this.resultsPanel.querySelectorAll('.zerowait-test-case');
+      const allExpanded = cases.length > 0 && Array.from(cases).every((testCase) => !testCase.classList.contains('collapsed'));
+      cases.forEach((testCase) => {
+        testCase.classList.toggle('collapsed', allExpanded);
+        testCase.querySelector('.zerowait-test-header')?.setAttribute('aria-expanded', String(!allExpanded));
       });
-    });
-    this.resultsPanel.querySelector('.zerowait-collapse-all')?.addEventListener('click', () => {
-      this.resultsPanel.querySelectorAll('.zerowait-test-case').forEach((testCase) => {
-        testCase.classList.add('collapsed');
-        testCase.querySelector('.zerowait-test-header')?.setAttribute('aria-expanded', 'false');
-      });
+      updateCaseToggle();
     });
 
     // Add collapsible test case handlers
@@ -1112,6 +1147,7 @@ class ZeroWait {
         const testCase = e.currentTarget.closest('.zerowait-test-case');
         testCase.classList.toggle('collapsed');
         e.currentTarget.setAttribute('aria-expanded', !testCase.classList.contains('collapsed'));
+        updateCaseToggle();
       });
     });
     
@@ -1151,8 +1187,9 @@ class ZeroWait {
     
     this.resultsPanel.classList.remove('hidden');
     this.resultsPanel.querySelectorAll('.zerowait-test-case').forEach((testCase) => {
-      testCase.hidden = this.showFailedOnly && !testCase.classList.contains('failed') && !testCase.classList.contains('unknown');
+      testCase.hidden = this.showFailedOnly && !testCase.classList.contains('failed');
     });
+    updateCaseToggle();
     if (Array.isArray(results)) this.resultsPanel.querySelector('.zerowait-filter-btn')?.setAttribute('aria-pressed', String(this.showFailedOnly));
     this.resultsPanel.focus({ preventScroll: true });
   }

@@ -1,0 +1,1150 @@
+/**
+ * ZeroWait Content Script
+ * Injects the Quick Run UI and coordinates between the LeetCode page, the page bridge and the Pyodide worker.
+ */
+
+(() => {
+'use strict';
+
+const FLOAT_TOLERANCE = 1e-5;
+const BRIDGE_TIMEOUT_MS = 1000;
+const ANY_ORDER_PATTERN = /in any order|order of the elements may be changed/i;
+
+class ZeroWait {
+  constructor() {
+    this.worker = null;
+    this.runtimeState = 'idle'; // idle | loading | ready | failed
+    this.isRunning = false;
+    this.runId = 0;
+    this.runTimeoutId = null;
+    this.quickRunButton = null;
+    this.resultsPanel = null;
+    this.problemCache = new Map();
+    this.customTestDrafts = new Map();
+    this.customTestCases = new Map(); // Store custom tests per problem slug
+    this.customTestEditorState = new Map(); // Remember explicit editor toggles per problem
+    this.bridgeRequestId = 0;
+    this.buttonSearchStarted = Date.now();
+  }
+
+  init() {
+    this.injectResultsPanel();
+    this.initWorker();
+    // LeetCode is a single-page app that re-renders its toolbar, so keep the button attached.
+    this.ensureButton();
+    setInterval(() => this.ensureButton(), 1000);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Worker lifecycle
+  // ---------------------------------------------------------------------------
+
+  async initWorker() {
+    this.runtimeState = 'loading';
+    this.updateButtonState();
+
+    try {
+      const [workerScript, harness] = await Promise.all([
+        fetch(chrome.runtime.getURL('pyodide-worker.js')).then((r) => r.text()),
+        fetch(chrome.runtime.getURL('harness.py')).then((r) => r.text())
+      ]);
+
+      // A blob worker runs in the page's origin, so it can load Pyodide from the CDN.
+      const blobUrl = URL.createObjectURL(new Blob([workerScript], { type: 'application/javascript' }));
+      const worker = new Worker(blobUrl);
+      URL.revokeObjectURL(blobUrl);
+      this.worker = worker;
+
+      worker.addEventListener('message', (event) => {
+        if (worker !== this.worker) return;
+        this.handleWorkerMessage(event.data);
+      });
+
+      worker.addEventListener('error', (event) => {
+        if (worker !== this.worker) return;
+        console.error('[ZeroWait] Worker error:', event);
+        this.failRuntime(`Python worker crashed: ${event.message || 'unknown error'}`);
+      });
+
+      worker.postMessage({ type: 'init', payload: { harness } });
+    } catch (error) {
+      console.error('[ZeroWait] Failed to create worker:', error);
+      this.failRuntime(`Failed to start the Python runtime: ${error.message}`);
+    }
+  }
+
+  handleWorkerMessage(data) {
+    switch (data.type) {
+      case 'ready':
+        this.runtimeState = 'ready';
+        this.updateButtonState();
+        break;
+
+      case 'init-error':
+        this.failRuntime(data.error);
+        break;
+
+      case 'results':
+        if (data.runId !== this.runId) return;
+        this.finishRun();
+        this.displayResults(this.gradeResults(data.results));
+        break;
+
+      case 'error':
+        if (data.runId !== undefined && data.runId !== this.runId) return;
+        this.finishRun();
+        this.displayError(data.error);
+        break;
+    }
+  }
+
+  failRuntime(message) {
+    this.worker?.terminate();
+    this.worker = null;
+    this.runtimeState = 'failed';
+    if (this.isRunning) this.finishRun();
+    this.updateButtonState();
+    this.displayError(`${message}\n\nClick "Retry" to try loading it again.`);
+  }
+
+  restartWorker() {
+    this.worker?.terminate();
+    this.worker = null;
+    this.initWorker();
+  }
+
+  finishRun() {
+    if (this.runTimeoutId !== null) {
+      clearTimeout(this.runTimeoutId);
+      this.runTimeoutId = null;
+    }
+    this.isRunning = false;
+    this.updateButtonState();
+  }
+
+  handleRunTimeout(timeout) {
+    if (!this.isRunning) return;
+    console.warn('[ZeroWait] Terminating unresponsive worker');
+    this.runId++;
+    this.finishRun();
+    this.displayError(
+      `Time Limit Exceeded: execution took longer than ${timeout / 1000}s ` +
+      '(possible infinite loop). The Python runtime is restarting.'
+    );
+    this.restartWorker();
+  }
+
+  // ---------------------------------------------------------------------------
+  // UI injection
+  // ---------------------------------------------------------------------------
+
+  createButton() {
+    // Create separator line
+    const separator = document.createElement('div');
+    separator.className = 'w-[1px] flex-none bg-layer-bg-gray dark:bg-layer-bg-gray';
+    
+    // Create button container
+    const container = document.createElement('div');
+    container.className = 'group flex flex-none items-center justify-center hover:bg-fill-quaternary dark:hover:bg-fill-quaternary';
+    
+    const button = document.createElement('button');
+    button.id = 'zerowait-quick-run';
+    button.type = 'button';
+    button.className = 'zerowait-button font-medium items-center whitespace-nowrap focus:outline-none inline-flex rounded-none p-1.5 bg-transparent dark:bg-transparent text-text-primary dark:text-text-primary';
+    button.setAttribute('aria-label', 'Test');
+    button.title = 'Test (Alt+Enter)';
+    button.innerHTML = `
+      <div class="relative text-[16px] leading-[normal] p-0.5 before:block before:h-4 before:w-4 text-text-secondary dark:text-text-secondary">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" height="1em" width="0.875em" class="absolute h-[1em] -translate-x-1/2 -translate-y-1/2 align-[-0.125em] left-1/2 top-1/2" fill="currentColor">
+          <path d="M437.2 403.5L320 215V64h8c13.3 0 24-10.7 24-24V24c0-13.3-10.7-24-24-24H120c-13.3 0-24 10.7-24 24v16c0 13.3 10.7 24 24 24h8v151L10.8 403.5C-18.5 450.6 15.3 512 70.9 512h306.2c55.7 0 89.4-61.5 60.1-108.5zM137.9 320l48.2-77.6c3.7-5.2 5.8-11.6 5.8-18.4V64h64v160c0 6.9 2.2 13.2 5.8 18.4l48.2 77.6h-172z"/>
+        </svg>
+      </div>
+    `;
+    button.addEventListener('click', () => this.handleButtonClick());
+    
+    container.appendChild(button);
+    
+    // Create wrapper to hold both separator and container
+    const wrapper = document.createElement('div');
+    wrapper.className = 'zerowait-button-wrapper flex';
+    wrapper.appendChild(separator);
+    wrapper.appendChild(container);
+    
+    return wrapper;
+  }
+
+  ensureButton() {
+    const runButton = document.querySelector('[data-e2e-locator="console-run-button"]');
+    const existing = document.querySelector('.zerowait-button-wrapper');
+    
+    if (runButton && !existing) {
+      // Position button near (after) the Run button
+      const wrapper = this.createButton();
+      this.quickRunButton = wrapper.querySelector('#zerowait-quick-run');
+      
+      // Insert after the Run button's parent group
+      const buttonGroup = runButton.closest('.group');
+      if (buttonGroup?.parentElement) {
+        buttonGroup.parentElement.insertBefore(wrapper, buttonGroup.nextSibling);
+      } else {
+        // Fallback: insert after Run button
+        runButton.parentElement.insertBefore(wrapper, runButton.nextSibling);
+      }
+      
+      this.updateButtonState();
+    }
+  }
+
+  injectResultsPanel() {
+    this.resultsPanel = document.createElement('div');
+    this.resultsPanel.id = 'zerowait-results';
+    this.resultsPanel.className = 'zerowait-results hidden';
+    this.resultsPanel.setAttribute('role', 'region');
+    this.resultsPanel.setAttribute('aria-label', 'ZeroWait test results');
+    document.body.appendChild(this.resultsPanel);
+
+    // Use capture phase to intercept Alt+Enter before Monaco editor gets it
+    window.addEventListener('keydown', (event) => {
+      if (event.altKey && event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        this.handleButtonClick();
+      } else if (event.key === 'Escape' && !this.resultsPanel.classList.contains('hidden')) {
+        event.preventDefault();
+        this.resultsPanel.classList.add('hidden');
+      }
+    }, true);
+  }
+
+  updateButtonState() {
+    this.resultsPanel?.querySelectorAll('.zerowait-custom-run-btn, .zerowait-custom-clear-btn, .zerowait-delete-custom-btn').forEach(button => {
+      button.disabled = this.isRunning;
+    });
+    const customRun = this.resultsPanel?.querySelector('.zerowait-custom-run-btn');
+    if (customRun) customRun.textContent = this.isRunning ? 'Running…' : 'Run all tests';
+    const button = this.quickRunButton;
+    if (!button) return;
+
+    if (this.isRunning) {
+      button.disabled = true;
+      button.setAttribute('aria-label', 'Running...');
+      button.title = 'Running...';
+    } else if (this.runtimeState === 'ready') {
+      button.disabled = false;
+      button.setAttribute('aria-label', 'Test');
+      button.title = 'Test (Alt+Enter)';
+    } else if (this.runtimeState === 'failed') {
+      button.disabled = false;
+      button.setAttribute('aria-label', 'Retry');
+      button.title = 'Retry';
+    } else {
+      button.disabled = true;
+      button.setAttribute('aria-label', 'Loading...');
+      button.title = 'Loading Python...';
+    }
+  }
+
+  handleButtonClick() {
+    if (this.runtimeState === 'failed') {
+      this.resultsPanel.classList.add('hidden');
+      this.restartWorker();
+    } else {
+      this.handleQuickRun();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Code extraction
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Ask the MAIN-world bridge for the Monaco model contents; fall back to the rendered DOM.
+   */
+  async getUserCode() {
+    const fromBridge = await new Promise((resolve) => {
+      const id = ++this.bridgeRequestId;
+      const onMessage = (event) => {
+        if (event.source !== window || event.data?.source !== 'zerowait-bridge' || event.data.id !== id) return;
+        window.removeEventListener('message', onMessage);
+        clearTimeout(timer);
+        resolve(event.data);
+      };
+      const timer = setTimeout(() => {
+        window.removeEventListener('message', onMessage);
+        resolve(null);
+      }, BRIDGE_TIMEOUT_MS);
+      window.addEventListener('message', onMessage);
+      window.postMessage({ source: 'zerowait-content', type: 'get-code', id }, window.location.origin);
+    });
+
+    if (fromBridge?.code) {
+      if (fromBridge.language && !/python/i.test(fromBridge.language)) {
+        throw new Error(`The editor language is "${fromBridge.language}". ZeroWait only runs Python 3 — switch the language to Python3.`);
+      }
+      return fromBridge.code;
+    }
+
+    console.warn('[ZeroWait] Monaco bridge unavailable, reading code from the DOM (long solutions may be cut off)');
+    return this.extractCodeFromDom();
+  }
+
+  extractCodeFromDom() {
+    const editor = document.querySelector('.monaco-editor .view-lines');
+    if (!editor) {
+      throw new Error('Could not find the code editor. Make sure the editor is visible.');
+    }
+    // Monaco positions lines absolutely, so DOM order isn't guaranteed to be source order.
+    const lines = Array.from(editor.querySelectorAll('.view-line'))
+      .map((line) => ({ top: parseFloat(line.style.top) || 0, text: line.textContent || '' }))
+      .sort((a, b) => a.top - b.top)
+      .map((line) => line.text);
+    return lines.join('\n').replace(/ /g, ' ');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Problem data and test cases
+  // ---------------------------------------------------------------------------
+
+  getSlug() {
+    const match = window.location.pathname.match(/^\/problems\/([^/]+)/);
+    return match ? match[1] : null;
+  }
+
+  async fetchProblem(slug) {
+    if (this.problemCache.has(slug)) return this.problemCache.get(slug);
+
+    try {
+      const csrf = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/)?.[1];
+      
+      // Skip GraphQL fetch if we can't find CSRF token to avoid session issues
+      if (!csrf) {
+        console.warn('[ZeroWait] CSRF token not found, skipping metadata fetch (will parse from page)');
+        return null;
+      }
+
+      const response = await fetch('/graphql/', {
+        method: 'POST',
+        credentials: 'same-origin', // Changed from 'include' to be less intrusive
+        headers: {
+          'Content-Type': 'application/json',
+          'x-csrftoken': csrf,
+          'x-requested-with': 'XMLHttpRequest' // Mark as AJAX request
+        },
+        body: JSON.stringify({
+          operationName: 'zerowaitQuestion',
+          query: `query zerowaitQuestion($titleSlug: String!) {
+            question(titleSlug: $titleSlug) { metaData exampleTestcaseList exampleTestcases content }
+          }`,
+          variables: { titleSlug: slug }
+        })
+      });
+
+      if (!response.ok) {
+        console.warn(`[ZeroWait] GraphQL returned ${response.status}, falling back to page parsing`);
+        return null;
+      }
+
+      const json = await response.json();
+      const question = json?.data?.question;
+      
+      if (!question?.metaData) {
+        console.warn('[ZeroWait] Incomplete metadata, falling back to page parsing');
+        return null;
+      }
+
+      const problem = {
+        meta: JSON.parse(question.metaData),
+        examples: question.exampleTestcaseList || null,
+        exampleText: question.exampleTestcases || '',
+        content: question.content || ''
+      };
+      this.problemCache.set(slug, problem);
+      return problem;
+    } catch (error) {
+      // Silently fall back to page parsing - never let GraphQL errors surface
+      console.warn('[ZeroWait] Metadata fetch failed, using page fallback:', error.message);
+      return null;
+    }
+  }
+
+  /**
+   * Pair up the "Input:" / "Output:" labels of a problem description, in order.
+   */
+  extractExamples(root) {
+    const examples = [];
+    let pending = null;
+    for (const label of root.querySelectorAll('strong, b')) {
+      const kind = label.textContent.trim().replace(/:$/, '').trim().toLowerCase();
+      if (kind !== 'input' && kind !== 'output') continue;
+      const value = this.textAfterLabel(label);
+      if (kind === 'input') {
+        pending = { input: value, output: null };
+        examples.push(pending);
+      } else if (pending && pending.output === null) {
+        pending.output = value;
+      }
+    }
+    return examples;
+  }
+
+  textAfterLabel(label) {
+    let text = '';
+    for (let node = label.nextSibling; node; node = node.nextSibling) {
+      if (node.nodeType === Node.ELEMENT_NODE && ['STRONG', 'B', 'BR'].includes(node.tagName)) break;
+      const chunk = node.textContent || '';
+      const newline = chunk.indexOf('\n');
+      if (newline >= 0 && (text + chunk.slice(0, newline)).trim()) {
+        text += chunk.slice(0, newline);
+        break;
+      }
+      text += chunk;
+    }
+    return text.replace(/ /g, ' ').trim();
+  }
+
+  async buildTestCases() {
+    const slug = this.getSlug();
+    let problem = null;
+    if (slug) {
+      problem = await this.fetchProblem(slug);
+    }
+    
+    const baseTestCases = problem ? this.testCasesFromMetadata(problem) : this.testCasesFromPage();
+    
+    const customTest = this.customTestCases.get(slug);
+    if (customTest) baseTestCases.push(this.createCustomTestCase(customTest, problem));
+
+    return baseTestCases;
+  }
+
+  createCustomTestCase({ input, expected }, problem = this.problemCache.get(this.getSlug())) {
+    const fail = (message, field = 'input') => {
+      const error = new Error(message);
+      error.field = field;
+      throw error;
+    };
+    const parse = (text, label, field = 'input') => {
+      try { return JSON.parse(text); }
+      catch { fail(label + ' must be valid JSON. Use double quotes for strings and null for empty nodes.', field); }
+    };
+    if (!input.trim()) fail('Enter an input before running your test.');
+    const lines = input.trim().split('\n').map(line => line.trim()).filter(Boolean);
+    lines.forEach((line, index) => parse(line, 'Input on line ' + (index + 1)));
+    const meta = problem?.meta;
+    if (meta) {
+      const count = meta.systemdesign || meta.classname ? 2 : (meta.params || []).length;
+      if (lines.length !== count) fail('Expected ' + count + ' input lines, one JSON value per parameter.');
+      if (meta.systemdesign || meta.classname) {
+        const [ops, args] = lines.map(line => JSON.parse(line));
+        if (!Array.isArray(ops) || !Array.isArray(args) || !ops.length ||
+            ops.length !== args.length || ops.some(op => typeof op !== 'string') ||
+            args.some(arg => !Array.isArray(arg))) {
+          fail('Use an operations array and an equally sized array of argument arrays.');
+        }
+        if (ops[0] !== meta.classname) fail('The first operation must be "' + meta.classname + '".');
+      }
+    }
+    const expectedText = expected.trim();
+    const expectedResult = expectedText
+      ? { known: true, value: parse(expectedText, 'Expected output', 'expected'), raw: expectedText }
+      : { known: false, value: null, raw: '(not provided)' };
+    const testCase = problem
+      ? this.testCasesFromMetadata({ ...problem, examples: [lines.join('\n')] })[0]
+      : { 
+          display: lines.join('\n'), 
+          anyOrder: false, 
+          spec: {
+            mode: 'function', rawInput: lines.length === 1 ? JSON.parse(lines[0]) : lines.map(line => JSON.parse(line))
+          } 
+        };
+    return { ...testCase, expected: expectedResult, isCustom: true };
+  }
+
+  testCasesFromMetadata({ meta, examples, exampleText, content }) {
+    const doc = new DOMParser().parseFromString(content, 'text/html');
+    const outputs = this.extractExamples(doc.body).map((example) => example.output);
+    const anyOrder = ANY_ORDER_PATTERN.test(doc.body.textContent || '');
+
+    if (meta.systemdesign || meta.classname) {
+      const lines = examples?.length ? examples : [exampleText];
+      const ctorTypes = (Object.hasOwn(meta, 'constructor') ? meta.constructor.params || [] : []).map((p) => p.type);
+      const methodTypes = Object.fromEntries((meta.methods || []).map((m) => [m.name, (m.params || []).map((p) => p.type)]));
+      return lines.map((text, index) => {
+        const [opsLine, argsLine] = text.split('\n');
+        const ops = JSON.parse(opsLine);
+        const opArgs = JSON.parse(argsLine);
+        return {
+          display: `${opsLine}\n${argsLine}`,
+          expected: this.parseExpected(outputs[index]),
+          anyOrder: false,
+          spec: { mode: 'design', ops, opArgs, ctorTypes, methodTypes }
+        };
+      });
+    }
+
+    const params = meta.params || [];
+    let inputs = examples;
+    if (!inputs?.length) {
+      const lines = exampleText.split('\n');
+      const size = Math.max(params.length, 1);
+      inputs = [];
+      for (let i = 0; i + size <= lines.length; i += size) inputs.push(lines.slice(i, i + size).join('\n'));
+    }
+
+    const unsupported = params.find((p) => /^(Node|NestedInteger)\b|<(Node|NestedInteger)>/.test(p.type));
+    if (unsupported) {
+      throw new Error(`This problem uses the "${unsupported.type}" type, which Quick Run doesn't support yet.`);
+    }
+
+    return inputs.map((text, index) => {
+      const lines = text.split('\n');
+      const args = lines.map((line) => JSON.parse(line));
+      return {
+        display: lines.map((line, i) => (params[i] ? `${params[i].name} = ${line}` : line)).join('\n'),
+        expected: this.parseExpected(outputs[index]),
+        anyOrder,
+        spec: {
+          mode: 'function',
+          method: meta.name,
+          args,
+          paramTypes: params.map((p) => p.type),
+          paramNames: params.map((p) => p.name),
+          returnType: meta.return?.type || null,
+          outputIndex: meta.output?.paramindex ?? null,
+          outputSize: meta.output?.size ?? null
+        }
+      };
+    });
+  }
+
+  testCasesFromPage() {
+    const description = document.querySelector('[data-track-load="description_content"]') || document.body;
+    const examples = this.extractExamples(description).filter((example) => example.input);
+    if (examples.length === 0) {
+      throw new Error('No example test cases found on this page.');
+    }
+    const anyOrder = ANY_ORDER_PATTERN.test(description.textContent || '');
+    return examples.map((example) => ({
+      display: example.input,
+      expected: this.parseExpected(example.output),
+      anyOrder,
+      spec: { mode: 'function', rawInput: this.parseValue(example.input) }
+    }));
+  }
+
+  /**
+   * Parse an expected-output string. Returns { value, known } where `known` is false when the
+   * output is prose (e.g. "2, nums = [1,2,_]") and can't be compared automatically.
+   */
+  parseExpected(text) {
+    if (text === null || text === undefined || text === '') return { known: false, value: null, raw: text || '' };
+    try {
+      return { known: true, value: JSON.parse(text), raw: text };
+    } catch {
+      // Fall through to the lenient parser.
+    }
+    // "2, nums = [1,2,_]": LeetCode only judges the array prefix, so drop the "_" placeholders.
+    const prefix = text.match(/^\s*-?\d+\s*,\s*\w+\s*=\s*(\[[\s\S]*\])\s*$/);
+    if (prefix) {
+      try {
+        return { known: true, value: JSON.parse(prefix[1].replace(/,?\s*_\s*/g, '').replace(/\[\s*,/, '[')), raw: text };
+      } catch {
+        // Fall through to the lenient parser.
+      }
+    }
+    const value = this.parseValue(text);
+    const known = !(typeof value === 'string' && value === text.trim()) && !JSON.stringify(value).includes('"_"');
+    return { known, value, raw: text };
+  }
+
+  /**
+   * Lenient parser for example values written like "nums = [1,2], target = 3" or "True".
+   */
+  parseValue(str) {
+    str = str.trim();
+
+    const parts = this.splitTopLevel(str, [',', '\n']);
+    const assignments = parts.map((part) => this.findTopLevelCharacter(part, '='));
+    if (assignments.length > 0 && assignments.every((index) => index > 0)) {
+      const parsed = parts.map((part, index) => this.parseValue(part.slice(assignments[index] + 1)));
+      return parsed.length === 1 ? parsed[0] : parsed;
+    }
+
+    if (str === 'null' || str === 'None') return null;
+    if (str === 'true' || str === 'True') return true;
+    if (str === 'false' || str === 'False') return false;
+
+    try {
+      return JSON.parse(str);
+    } catch {
+      // Continue to other parsing strategies
+    }
+
+    if ((str.startsWith('[') && str.endsWith(']')) || (str.startsWith('(') && str.endsWith(')'))) {
+      const inner = str.slice(1, -1).trim();
+      return inner ? this.splitTopLevel(inner, ',').map((item) => this.parseValue(item)) : [];
+    }
+
+    if (str !== '' && !isNaN(str)) return Number(str);
+
+    if ((str.startsWith('"') && str.endsWith('"')) || (str.startsWith("'") && str.endsWith("'"))) {
+      return str.slice(1, -1);
+    }
+
+    return str;
+  }
+
+  splitTopLevel(str, separators) {
+    const parts = [];
+    let start = 0;
+    this.scanTopLevel(str, (char, index) => {
+      if (separators.includes(char)) {
+        parts.push(str.slice(start, index).trim());
+        start = index + 1;
+      }
+      return false;
+    });
+    parts.push(str.slice(start).trim());
+    return parts.filter(Boolean);
+  }
+
+  findTopLevelCharacter(str, character) {
+    return this.scanTopLevel(str, (char) => char === character);
+  }
+
+  /**
+   * Walk `str` outside of quotes and brackets; returns the first index where `visit` returns true.
+   */
+  scanTopLevel(str, visit) {
+    const brackets = { '[': ']', '{': '}', '(': ')' };
+    const stack = [];
+    let quote = null;
+    let escaped = false;
+    for (let index = 0; index < str.length; index++) {
+      const char = str[index];
+      if (quote) {
+        if (escaped) escaped = false;
+        else if (char === '\\') escaped = true;
+        else if (char === quote) quote = null;
+      } else if (char === '"' || char === "'") {
+        quote = char;
+      } else if (brackets[char]) {
+        stack.push(brackets[char]);
+      } else if (stack.length && char === stack[stack.length - 1]) {
+        stack.pop();
+      } else if (stack.length === 0 && visit(char, index)) {
+        return index;
+      }
+    }
+    return -1;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Running and grading
+  // ---------------------------------------------------------------------------
+
+  async handleQuickRun() {
+    if (this.isRunning || this.runtimeState !== 'ready' || !this.worker) return;
+
+    this.isRunning = true;
+    const runId = ++this.runId;
+    this.updateButtonState();
+
+    try {
+      const [userCode, testCases] = await Promise.all([this.getUserCode(), this.buildTestCases()]);
+      if (runId !== this.runId) return;
+      if (!userCode.trim()) throw new Error('The editor is empty.');
+
+      this.pendingTestCases = testCases;
+      const timeout = 3000 + 2000 * testCases.length;
+      this.runTimeoutId = setTimeout(() => this.handleRunTimeout(timeout), timeout);
+      this.worker.postMessage({
+        type: 'run',
+        payload: {
+          runId,
+          userCode,
+          testCases: testCases.map(({ display, expected, spec }) => ({ display, expected, spec }))
+        }
+      });
+    } catch (error) {
+      console.error('[ZeroWait] Run failed:', error);
+      this.finishRun();
+      this.displayError(error.message);
+    }
+  }
+
+  gradeResults(results) {
+    return results.map((result, index) => {
+      const testCase = this.pendingTestCases[index];
+      const expected = testCase.expected;
+      let status;
+      if (result.error) status = 'failed';
+      else if (!expected.known) status = 'unknown';
+      else status = this.matches(result.actual, expected.value, testCase.anyOrder) ? 'passed' : 'failed';
+      return { ...result, status };
+    });
+  }
+
+  matches(actual, expected, anyOrder) {
+    if (this.deepEqual(actual, expected)) return true;
+    if (!anyOrder || !Array.isArray(actual) || !Array.isArray(expected)) return false;
+    return this.deepEqual(this.canonical(actual, false), this.canonical(expected, false)) ||
+      this.deepEqual(this.canonical(actual, true), this.canonical(expected, true));
+  }
+
+  canonical(value, deep) {
+    if (!Array.isArray(value)) return value;
+    const items = deep ? value.map((item) => this.canonical(item, true)) : value.slice();
+    return items.sort((a, b) => {
+      const x = JSON.stringify(a);
+      const y = JSON.stringify(b);
+      return x < y ? -1 : x > y ? 1 : 0;
+    });
+  }
+
+  deepEqual(a, b) {
+    if (typeof a === 'number' && typeof b === 'number') {
+      return a === b || Math.abs(a - b) <= FLOAT_TOLERANCE;
+    }
+    if (Array.isArray(a) && Array.isArray(b)) {
+      return a.length === b.length && a.every((item, index) => this.deepEqual(item, b[index]));
+    }
+    if (a && b && typeof a === 'object' && typeof b === 'object') {
+      const keys = Object.keys(a);
+      return keys.length === Object.keys(b).length && keys.every((key) => this.deepEqual(a[key], b[key]));
+    }
+    return a === b;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Results panel
+  // ---------------------------------------------------------------------------
+
+  displayResults(results) {
+    const passCount = results.filter((r) => r.status === 'passed').length;
+    const failCount = results.filter((r) => r.status === 'failed').length;
+    const totalTime = results.reduce((sum, r) => sum + (r.timeMs || 0), 0);
+    const summaryClass = failCount > 0 ? 'failure' : passCount === results.length ? 'success' : 'unknown';
+    const summaryText = failCount > 0
+      ? (results.some((r) => r.error) ? 'Runtime Error' : 'Wrong Answer')
+      : passCount === results.length ? 'Accepted' : 'Check Manually';
+    
+    // Status icon SVG - simple and clean like LeetCode
+    const statusIcon = failCount > 0 
+      ? '<svg viewBox="0 0 16 16" fill="currentColor" style="width:0.875rem;height:0.875rem;display:inline-block;vertical-align:middle;margin-right:0.25rem"><path d="M2.146 2.854a.5.5 0 1 1 .708-.708L8 7.293l5.146-5.147a.5.5 0 0 1 .708.708L8.707 8l5.147 5.146a.5.5 0 0 1-.708.708L8 8.707l-5.146 5.147a.5.5 0 0 1-.708-.708L7.293 8 2.146 2.854z"/></svg>'
+      : passCount === results.length 
+      ? '<svg viewBox="0 0 16 16" fill="currentColor" style="width:0.875rem;height:0.875rem;display:inline-block;vertical-align:middle;margin-right:0.25rem"><path d="M13.854 3.646a.5.5 0 0 1 0 .708l-7 7a.5.5 0 0 1-.708 0l-3.5-3.5a.5.5 0 1 1 .708-.708L6.5 10.293l6.646-6.647a.5.5 0 0 1 .708 0z"/></svg>'
+      : '<svg viewBox="0 0 16 16" fill="currentColor" style="width:0.875rem;height:0.875rem;display:inline-block;vertical-align:middle;margin-right:0.25rem"><path d="M8.982 1.566a1.13 1.13 0 0 0-1.96 0L.165 13.233c-.457.778.091 1.767.98 1.767h13.713c.889 0 1.438-.99.98-1.767L8.982 1.566zM8 5c.535 0 .954.462.9.995l-.35 3.507a.552.552 0 0 1-1.1 0L7.1 5.995A.905.905 0 0 1 8 5zm.002 6a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/></svg>';
+    
+    const miniSummary = `${statusIcon}${summaryText} · ${passCount}/${results.length} · ${this.formatTime(totalTime)}`;
+    
+    // Progress bar
+    const progressPercent = (passCount / results.length) * 100;
+    const progressBar = `
+      <div class="zerowait-progress-bar">
+        <div class="zerowait-progress-fill" style="width: ${progressPercent}%"></div>
+      </div>
+    `;
+
+    let html = `
+      <div class="zerowait-header" data-summary-class="${summaryClass}">
+        <h3><span class="zerowait-mini-summary">${miniSummary}</span><span class="zerowait-full-title"><span class="zerowait-brand">ZeroWait</span><span class="zerowait-title-divider" aria-hidden="true"></span>Test results<span class="zerowait-local-badge">Local</span></span></h3>
+        <div class="zerowait-header-actions">
+          <button class="zerowait-minimize" aria-label="Minimize">−</button>
+          <button class="zerowait-close" aria-label="Close">×</button>
+        </div>
+        ${progressBar}
+      </div>
+      <div class="zerowait-summary ${summaryClass}" role="status">
+        <span class="zerowait-summary-status">${statusIcon}${summaryText}</span>
+        <span class="zerowait-summary-detail"><span>${passCount} of ${results.length} passed</span><span class="zerowait-summary-time">${this.formatTime(totalTime)}</span></span>
+      </div>
+      <div class="zerowait-content">
+      <div class="zerowait-test-cases">
+    `;
+
+    const icons = {
+      passed: '<svg class="zerowait-icon" viewBox="0 0 16 16" fill="currentColor" width="16" height="16"><path d="M13.854 3.646a.5.5 0 0 1 0 .708l-7 7a.5.5 0 0 1-.708 0l-3.5-3.5a.5.5 0 1 1 .708-.708L6.5 10.293l6.646-6.647a.5.5 0 0 1 .708 0z"/></svg>',
+      failed: '<svg class="zerowait-icon" viewBox="0 0 16 16" fill="currentColor" width="16" height="16"><path d="M2.146 2.854a.5.5 0 1 1 .708-.708L8 7.293l5.146-5.147a.5.5 0 0 1 .708.708L8.707 8l5.147 5.146a.5.5 0 0 1-.708.708L8 8.707l-5.146 5.147a.5.5 0 0 1-.708-.708L7.293 8 2.146 2.854z"/></svg>',
+      unknown: '<svg class="zerowait-icon" viewBox="0 0 16 16" fill="currentColor" width="16" height="16"><path d="M8.982 1.566a1.13 1.13 0 0 0-1.96 0L.165 13.233c-.457.778.091 1.767.98 1.767h13.713c.889 0 1.438-.99.98-1.767L8.982 1.566zM8 5c.535 0 .954.462.9.995l-.35 3.507a.552.552 0 0 1-1.1 0L7.1 5.995A.905.905 0 0 1 8 5zm.002 6a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/></svg>'
+    };
+
+    results.forEach((result, index) => {
+      const testCase = this.pendingTestCases[index];
+      const isCustom = testCase?.isCustom || false;
+      
+      const block = (label, content, extraClass = '', isDiffContent = false) => {
+        const escapedContent = isDiffContent ? content : this.escapeHtml(content).replace(/"/g, '&quot;');
+        const copyContent = isDiffContent ? this.escapeHtml(content).replace(/"/g, '&quot;') : escapedContent;
+        return `
+        <div class="zerowait-io">
+          <div class="zerowait-label">
+            ${label}
+            <button class="zerowait-copy-btn" data-copy-content="${copyContent}" title="Copy" aria-label="Copy ${label}">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+            </button>
+          </div>
+          <div class="zerowait-value ${extraClass}">${isDiffContent ? content : this.escapeHtml(content)}</div>
+        </div>`;
+      };
+
+      let body = block('Input', result.input);
+      
+      if (result.error) {
+        body += block('Error', result.error, 'zerowait-error');
+      } else {
+        const actualValue = JSON.stringify(result.actual);
+        const expectedKnown = result.expected.known;
+        const expectedValue = expectedKnown ? JSON.stringify(result.expected.value) : result.expected.raw || '(not available)';
+        
+        // Use diff highlighting for failed tests where we know the expected value
+        if (result.status === 'failed' && expectedKnown) {
+          const diff = this.createDiff(expectedValue, actualValue);
+          body += block('Output', diff.actual, 'zerowait-diff-output', true);
+          body += block('Expected', diff.expected, 'zerowait-diff-output', true);
+        } else {
+          body += block('Output', actualValue);
+          body += block('Expected', expectedValue);
+        }
+      }
+      
+      if (result.stdout) body += block('Stdout', result.stdout);
+
+      const caseLabel = isCustom 
+        ? '<span class="zerowait-custom-badge">Custom</span>' 
+        : `Case ${index + 1}`;
+      
+      const deleteBtn = isCustom 
+        ? '<button class="zerowait-delete-custom-btn" title="Delete custom test" aria-label="Delete custom test"><svg viewBox="0 0 16 16" fill="currentColor" width="12" height="12"><path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0V6z"/><path d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1v1zM4.118 4L4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4H4.118zM2.5 3V2h11v1h-11z"/></svg></button>'
+        : '';
+
+      const expanded = result.status !== 'passed' || index === 0;
+      const statusLabel = { passed: 'Passed', failed: 'Failed', unknown: 'Review' }[result.status];
+      html += `
+        <div class="zerowait-test-case ${result.status} ${expanded ? '' : 'collapsed'} ${isCustom ? 'zerowait-custom-case' : ''}">
+          <div class="zerowait-test-header" role="button" tabindex="0" aria-expanded="${expanded}">
+            ${icons[result.status]}
+            <span>${caseLabel}</span>
+            <span class="zerowait-case-status">${statusLabel}</span>
+            ${result.error ? '' : `<span class="zerowait-time">${this.formatTime(result.timeMs)}</span>`}
+            ${deleteBtn}
+            <svg class="zerowait-expand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </div>
+          <div class="zerowait-test-body">${body}</div>
+        </div>
+      `;
+    });
+
+    html += `</div>
+      <div class="zerowait-custom-test">
+        <button class="zerowait-custom-toggle" aria-controls="zerowait-custom-editor" aria-expanded="false">
+          <svg class="zerowait-toggle-icon" viewBox="0 0 20 20" fill="currentColor">
+            <path fill-rule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clip-rule="evenodd"/>
+          </svg>
+          <span>Custom test case</span>
+        </button>
+        <div id="zerowait-custom-editor" class="zerowait-custom-container" hidden>
+          <p id="zerowait-custom-help" class="zerowait-custom-help">One JSON value per line, in parameter order.</p>
+          <div class="zerowait-custom-field">
+            <label class="zerowait-custom-label" for="zerowait-custom-input">Input</label>
+            <textarea id="zerowait-custom-input" class="zerowait-custom-input" placeholder="[1,2,3]&#10;4" rows="3" spellcheck="false" aria-describedby="zerowait-custom-help zerowait-custom-error"></textarea>
+          </div>
+          <div class="zerowait-custom-field">
+            <label class="zerowait-custom-label" for="zerowait-custom-expected">Expected <span>(optional)</span></label>
+            <textarea id="zerowait-custom-expected" class="zerowait-custom-expected" placeholder="Leave blank to inspect the output" rows="2" spellcheck="false" aria-describedby="zerowait-expected-help zerowait-custom-error"></textarea>
+          </div>
+          <p id="zerowait-expected-help" class="zerowait-custom-help">Expected output is optional. Without it, review the result manually.</p>
+          <p id="zerowait-custom-error" class="zerowait-custom-error" role="alert" hidden></p>
+          <div class="zerowait-custom-actions">
+            <button class="zerowait-custom-run-btn" aria-label="Run all tests including custom test">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14">
+                <path d="M8 5v14l11-7z"/>
+              </svg>
+              Run all tests
+            </button>
+            <button class="zerowait-custom-clear-btn" aria-label="Clear custom test">Clear</button>
+            <span class="zerowait-custom-shortcut">Ctrl / ⌘ + Enter</span>
+          </div>
+        </div>
+      </div>
+</div>`;
+    this.showPanel(html, results);
+  }
+
+  displayError(errorMessage) {
+    this.showPanel(`
+      <div class="zerowait-header" data-summary-class="failure">
+        <h3><span class="zerowait-mini-summary"><svg viewBox="0 0 16 16" fill="currentColor" style="width:0.875rem;height:0.875rem;display:inline-block;vertical-align:middle;margin-right:0.25rem"><path d="M2.146 2.854a.5.5 0 1 1 .708-.708L8 7.293l5.146-5.147a.5.5 0 0 1 .708.708L8.707 8l5.147 5.146a.5.5 0 0 1-.708.708L8 8.707l-5.146 5.147a.5.5 0 0 1-.708-.708L7.293 8 2.146 2.854z"/></svg>Error</span><span class="zerowait-full-title"><span class="zerowait-brand">ZeroWait</span><span class="zerowait-title-divider" aria-hidden="true"></span>Test error</span></h3>
+        <div class="zerowait-header-actions">
+          <button class="zerowait-minimize" aria-label="Minimize">−</button>
+          <button class="zerowait-close" aria-label="Close">×</button>
+        </div>
+      </div>
+      <div class="zerowait-error-message">${this.escapeHtml(errorMessage)}</div>
+    `);
+  }
+
+  showPanel(html, results = null) {
+    if (!this.resultsPanel) return;
+    this.resultsPanel.innerHTML = html;
+    
+    this.resultsPanel.querySelector('.zerowait-close')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.resultsPanel.classList.add('hidden');
+    });
+    
+    this.resultsPanel.querySelector('.zerowait-minimize')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.resultsPanel.classList.toggle('minimized');
+    });
+    
+    // Handle inline custom test input
+    const customInput = this.resultsPanel.querySelector('.zerowait-custom-input');
+    const customExpected = this.resultsPanel.querySelector('.zerowait-custom-expected');
+    const customRunBtn = this.resultsPanel.querySelector('.zerowait-custom-run-btn');
+    const customClearBtn = this.resultsPanel.querySelector('.zerowait-custom-clear-btn');
+    const customToggle = this.resultsPanel.querySelector('.zerowait-custom-toggle');
+    const customContainer = this.resultsPanel.querySelector('.zerowait-custom-container');
+    
+    if (customInput && customExpected && customToggle && customContainer) {
+      const slug = this.getSlug();
+      const saved = this.customTestDrafts.get(slug) || this.customTestCases.get(slug);
+      const errorBox = this.resultsPanel.querySelector('.zerowait-custom-error');
+      const help = this.resultsPanel.querySelector('#zerowait-custom-help');
+      const problem = this.problemCache.get(slug);
+      if (problem) {
+        const meta = problem.meta;
+        help.textContent = meta.systemdesign || meta.classname
+          ? 'Two JSON lines: operations first, then their argument arrays.'
+          : 'One JSON value per line: ' + (meta.params || []).map(p => p.name + ' (' + p.type + ')').join(', ') + '.';
+        customInput.placeholder = problem.examples?.[0] || problem.exampleText || '';
+      }
+      const setExpanded = (expanded, remember = false) => {
+        if (remember) this.customTestEditorState.set(slug, expanded);
+        if (expanded === !customContainer.hidden && customContainer.classList.contains('is-collapsed') === !expanded) return;
+
+        if (expanded) {
+          customContainer.classList.add('is-collapsed');
+          customContainer.hidden = false;
+          requestAnimationFrame(() => customContainer.classList.remove('is-collapsed'));
+        } else {
+          customContainer.classList.add('is-collapsed');
+          const finishCollapse = (event) => {
+            if (event && event.target !== customContainer) return;
+            if (customContainer.classList.contains('is-collapsed')) customContainer.hidden = true;
+            customContainer.removeEventListener('transitionend', finishCollapse);
+          };
+          customContainer.addEventListener('transitionend', finishCollapse);
+          // Keep the panel usable if reduced motion or a browser prevents transitionend.
+          setTimeout(finishCollapse, 240);
+        }
+        customToggle.setAttribute('aria-expanded', String(expanded));
+      };
+      let defaultExpanded = false;
+      if (saved) {
+        customInput.value = saved.input;
+        customExpected.value = saved.expected;
+        const isShowingResults = Array.isArray(results);
+        const customTestIndex = isShowingResults
+          ? this.pendingTestCases?.findIndex((testCase) => testCase.isCustom) ?? -1
+          : -1;
+        const customTestResult = customTestIndex >= 0 ? results[customTestIndex] : null;
+        const anyRunError = isShowingResults && results.some((result) =>
+          result.status === 'failed' || Boolean(result.error)
+        );
+        const customTestCanCollapse = customTestResult &&
+          !customTestResult.error &&
+          (customTestResult.status === 'passed' || customTestResult.status === 'unknown');
+
+        // Keep drafts open, and leave the editor available whenever the run needs attention.
+        defaultExpanded = !(isShowingResults && customTestCanCollapse && !anyRunError);
+      }
+      setExpanded(this.customTestEditorState.has(slug)
+        ? this.customTestEditorState.get(slug)
+        : defaultExpanded);
+      customToggle.addEventListener('click', () => {
+        setExpanded(customContainer.hidden || customContainer.classList.contains('is-collapsed'), true);
+        if (!customContainer.hidden) customInput.focus();
+      });
+      const clearError = () => {
+        errorBox.hidden = true;
+        customInput.removeAttribute('aria-invalid');
+        customExpected.removeAttribute('aria-invalid');
+      };
+      const saveDraft = () => {
+        this.customTestDrafts.set(slug, { input: customInput.value, expected: customExpected.value });
+        clearError();
+      };
+      const runCustomTest = () => {
+        if (this.isRunning) return;
+        clearError();
+        const draft = { input: customInput.value, expected: customExpected.value };
+        try {
+          this.createCustomTestCase(draft, problem);
+          if (this.runtimeState !== 'ready' || !this.worker) {
+            throw new Error('Python is not ready yet. Use the Test button to load or retry it.');
+          }
+          this.customTestCases.set(slug, draft);
+          this.customTestDrafts.set(slug, draft);
+          // A fresh run gets the automatic pass/fail behavior; later manual toggles persist.
+          this.customTestEditorState.delete(slug);
+          this.handleQuickRun();
+        } catch (error) {
+          errorBox.textContent = error.message;
+          errorBox.hidden = false;
+          if (error.field) {
+            const field = error.field === 'expected' ? customExpected : customInput;
+            field.setAttribute('aria-invalid', 'true');
+            field.focus();
+          }
+        }
+      };
+      const handleKeydown = (e) => {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          e.stopPropagation();
+          runCustomTest();
+        }
+      };
+      [customInput, customExpected].forEach(field => {
+        field.addEventListener('input', saveDraft);
+        field.addEventListener('keydown', handleKeydown);
+      });
+      customRunBtn.addEventListener('click', runCustomTest);
+      customClearBtn.addEventListener('click', () => {
+        if (this.isRunning) return;
+        customInput.value = '';
+        customExpected.value = '';
+        this.customTestDrafts.delete(slug);
+        this.customTestCases.delete(slug);
+        this.customTestEditorState.delete(slug);
+        clearError();
+        customInput.focus();
+      });
+    }
+    
+    // Click header to restore when minimized
+    const header = this.resultsPanel.querySelector('.zerowait-header');
+    header?.addEventListener('click', () => {
+      if (this.resultsPanel.classList.contains('minimized')) {
+        this.resultsPanel.classList.remove('minimized');
+      }
+    });
+    
+    // Add collapsible test case handlers
+    this.resultsPanel.querySelectorAll('.zerowait-test-header').forEach((header) => {
+      header.addEventListener('click', (e) => {
+        // Don't collapse if clicking delete button
+        if (e.target.closest('.zerowait-delete-custom-btn')) return;
+        
+        const testCase = e.currentTarget.closest('.zerowait-test-case');
+        testCase.classList.toggle('collapsed');
+        e.currentTarget.setAttribute('aria-expanded', !testCase.classList.contains('collapsed'));
+      });
+      header.addEventListener('keydown', (e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          e.currentTarget.click();
+        }
+      });
+    });
+    
+    // Add delete custom test handlers
+    this.resultsPanel.querySelectorAll('.zerowait-delete-custom-btn').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const slug = this.getSlug();
+        this.customTestCases.delete(slug);
+        this.customTestDrafts.delete(slug);
+        this.handleQuickRun(); // Re-run without custom test
+      });
+    });
+    
+    // Add copy button handlers
+    this.resultsPanel.querySelectorAll('.zerowait-copy-btn').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const content = e.currentTarget.getAttribute('data-copy-content');
+        const unescaped = this.unescapeHtml(content);
+        try {
+          await navigator.clipboard.writeText(unescaped);
+          btn.classList.add('copied');
+          setTimeout(() => btn.classList.remove('copied'), 2000);
+        } catch (error) {
+          console.error('[ZeroWait] Copy failed:', error);
+        }
+      });
+    });
+    
+    this.resultsPanel.classList.remove('hidden');
+  }
+
+  unescapeHtml(text) {
+    const div = document.createElement('div');
+    div.innerHTML = text;
+    return div.textContent || '';
+  }
+
+  formatTime(ms) {
+    if (!ms) return '0 ms';
+    return ms < 1 ? `${ms.toFixed(2)} ms` : `${Math.round(ms)} ms`;
+  }
+
+  formatValue(value) {
+    if (value === undefined) return 'undefined';
+    return this.escapeHtml(JSON.stringify(value));
+  }
+
+  escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = String(text);
+    return div.innerHTML;
+  }
+
+  /**
+   * Create diff highlighting between two strings
+   * Returns object with { expected: htmlString, actual: htmlString }
+   */
+  createDiff(expected, actual) {
+    const expectedStr = typeof expected === 'string' ? expected : JSON.stringify(expected);
+    const actualStr = typeof actual === 'string' ? actual : JSON.stringify(actual);
+    
+    // Simple character-by-character diff
+    const maxLen = Math.max(expectedStr.length, actualStr.length);
+    let expectedHtml = '';
+    let actualHtml = '';
+    
+    for (let i = 0; i < maxLen; i++) {
+      const expChar = expectedStr[i] || '';
+      const actChar = actualStr[i] || '';
+      
+      if (expChar === actChar) {
+        expectedHtml += this.escapeHtml(expChar);
+        actualHtml += this.escapeHtml(actChar);
+      } else {
+        if (expChar) {
+          expectedHtml += `<span class="zerowait-diff-expected">${this.escapeHtml(expChar)}</span>`;
+        }
+        if (actChar) {
+          actualHtml += `<span class="zerowait-diff-actual">${this.escapeHtml(actChar)}</span>`;
+        }
+      }
+    }
+    
+    return { expected: expectedHtml, actual: actualHtml };
+  }
+}
+
+if (!window.__zerowaitLoaded) {
+  window.__zerowaitLoaded = true;
+  new ZeroWait().init();
+}
+
+})(); // End of IIFE

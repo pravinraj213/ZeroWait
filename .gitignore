@@ -1,0 +1,50 @@
+# Node modules (if added later)
+node_modules/
+
+# Build outputs
+dist/
+build/
+*.zip
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Temporary files
+*.tmp
+*.bak
+
+# Extension packaging
+*.crx
+*.pem
+
+# Dev tooling
+dev/node_modules/
+dev/package-lock.json
+
+# Bulk scraped LeetCode data (regenerate: cd dev && python3 getlist.py && python3 getmeta.py)
+dev/data/all.json
+dev/data/meta.jsonl
+
+# Survey output
+dev/out/
+
+# Freebuff session metadata
+.freebuff/

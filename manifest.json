@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "ZeroWait - LeetCode Local Test Runner",
+  "version": "0.3.0",
+  "description": "Run LeetCode Python tests locally in your browser. Instant feedback under 300ms with zero server wait. Custom test cases, complete privacy, offline-ready.",
+  "author": "ZeroWait Contributors",
+  "homepage_url": "https://github.com/pravinraj/ZeroWait",
+  "minimum_chrome_version": "111",
+  "permissions": [],
+  "host_permissions": [
+    "https://leetcode.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://leetcode.com/problems/*"],
+      "js": ["page-bridge.js"],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://leetcode.com/problems/*"],
+      "js": ["content.js"],
+      "css": ["styles.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["pyodide-worker.js", "harness.py"],
+      "matches": ["https://leetcode.com/*"]
+    }
+  ],
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}

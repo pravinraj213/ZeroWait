@@ -1,0 +1,8 @@
+<svg width="128" height="128" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">ZeroWait icon</title>
+  <desc id="desc">A white lowercase z and coral cursor underscore on a near-black rounded square.</desc>
+  <rect width="128" height="128" rx="24" fill="#111111"/>
+  <!-- Outlined letterform keeps the icon consistent without a font dependency. -->
+  <path d="M24 40H76V52L42 76H76V88H24V76L58 52H24Z" fill="#FFFFFF"/>
+  <path d="M80 88H104V96H80Z" fill="#FF6B4A"/>
+</svg>

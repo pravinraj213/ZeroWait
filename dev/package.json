@@ -1,0 +1,17 @@
+{
+  "name": "zerowait-dev",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "node e2e.mjs",
+    "test:custom": "node custom-tests.mjs",
+    "survey": "node survey.mjs"
+  },
+  "keywords": [],
+  "type": "module",
+  "dependencies": {
+    "jsdom": "*",
+    "pyodide": "0.26.4"
+  },
+  "private": true
+}

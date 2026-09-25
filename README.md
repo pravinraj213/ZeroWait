@@ -31,11 +31,11 @@ At scale, this creates massive infrastructure overhead for fundamentally simple 
 ZeroWait moves visible test case validation to the client:
 
 - Executes Python 3.12 via Pyodide (CPython compiled to WebAssembly)
-- Runs in isolated Web Worker with timeout protection
-- Parses test metadata from LeetCode's GraphQL API
+- Runs in a Web Worker with timeout protection
+- Reads problem metadata and visible examples from LeetCode's GraphQL API, with a rendered-page fallback
 - Returns results in under 300ms after initial runtime load
 
-**Zero server compute. Zero queue. Zero network round-trip.**
+Local test runs avoid a judge execution round-trip. ZeroWait still requests problem metadata from LeetCode and downloads the Pyodide runtime from jsDelivr.
 
 ---
 
@@ -44,7 +44,7 @@ ZeroWait moves visible test case validation to the client:
 ### User Experience
 - Sub-300ms feedback loop vs 1-3+ seconds
 - Custom test cases without platform UI limitations  
-- Complete privacy: code never transmitted
+- Solution code is executed locally and is not sent to ZeroWait servers
 - Faster iteration during problem solving
 
 ### Infrastructure Efficiency
@@ -76,7 +76,7 @@ ZeroWait moves visible test case validation to the client:
 - Copy buttons for quick debugging
 
 **Privacy & Safety**
-- 100% local execution in isolated Web Worker
+- Local execution in a Web Worker; solution code is not sent to a ZeroWait server
 - Code never leaves browser
 - Timeout protection: 3s + 2s per test case
 - Automatic runtime restart on hang
@@ -115,7 +115,7 @@ Coming soon after MVP validation.
 2. Ensure Python 3 is selected as the language
 3. Write your solution in the editor
 4. Click the Test button next to Run/Submit or press **Alt+Enter**
-5. First run: wait 3-5 seconds for Pyodide initialization (one-time, cached)
+5. Wait for the Test button to become ready; first uncached Pyodide initialization may take several seconds
 6. Subsequent runs: instant results in bottom-right panel
 
 ### Custom Test Cases
@@ -139,8 +139,8 @@ Coming soon after MVP validation.
 │  │     - Injected in MAIN world for direct model access   │  │
 │  │                                                         │  │
 │  │  2. Test Metadata Parsing                              │  │
-│  │     - GraphQL API: function signature + test cases     │  │
-│  │     - DOM fallback: parse visible examples from HTML   │  │
+│  │     - Same-origin GraphQL: metadata + visible examples │  │
+│  │     - Fallback: parse visible examples from page HTML  │  │
 │  │     - Type inference: ListNode, TreeNode, primitives   │  │
 │  │                                                         │  │
 │  │  3. UI Injection                                        │  │
@@ -197,10 +197,10 @@ Coming soon after MVP validation.
 - CDN distribution for fast loading
 
 **Why GraphQL API parsing?**
-- Provides complete function signatures and parameter types
-- Includes all test cases (visible and count of hidden)
-- More reliable than DOM scraping
-- Fallback to DOM ensures graceful degradation
+- Provides function signatures, parameter types, and visible examples
+- Uses a same-origin POST to LeetCode's `/graphql/` endpoint with the current CSRF cookie and browser credentials
+- Sends the problem slug in the query; it does not include solution code or custom test input
+- Falls back to parsing examples from the rendered page if metadata is unavailable
 
 ---
 
@@ -214,7 +214,7 @@ Coming soon after MVP validation.
 - Design problems: class instantiation with method call sequences
 - In-place mutations: problems returning `None` but modifying input
 - Partial returns: "return k, first k elements valid" pattern
-- "Any order" validation: automatic sorting for comparison
+- "Any order" validation: order-insensitive comparison of outer collections when the problem indicates any order
 - Float comparison: 1e-5 tolerance
 
 ### Not Yet Supported
@@ -222,8 +222,9 @@ Coming soon after MVP validation.
 - NestedInteger interface
 - Interactive APIs: `isBadVersion`, `guess`, etc.
 - Hidden test cases (server-side validation still required)
+- Metadata-dependent custom tests when LeetCode's GraphQL request is unavailable
 
-Test cases are sourced from LeetCode's GraphQL API. If metadata is unavailable, visible examples are parsed from the problem description HTML.
+On the first run for a problem in the current page session, visible examples and problem metadata are requested from LeetCode's GraphQL API. If that request is unavailable, ZeroWait parses visible examples from the rendered problem description. Hidden tests are not available to the local runner.
 
 ---
 
@@ -237,15 +238,15 @@ Test cases are sourced from LeetCode's GraphQL API. If metadata is unavailable, 
 | Medium complexity | 1.8s | 0.24s | 7.5x faster |
 | Multiple test cases (5x) | 8.5s | 0.95s | 9x faster |
 
-**First-run overhead:** 3-5 seconds (Pyodide load, cached thereafter)
+**Runtime initialization:** commonly takes 3-5 seconds when Pyodide is not cached; actual time depends on the network and browser cache.
 
 ### Bandwidth Usage
 
 | Scenario | Server Model | Local Model | Savings |
 |----------|--------------|-------------|---------|
 | Initial setup | 0 KB | 6 MB (one-time) | -6 MB |
-| Per test run | ~5-10 KB | 0 KB | 100% |
-| 100 test runs | 500 KB - 1 MB | 0 KB (after setup) | ~95%+ |
+| Per test run | ~5-10 KB to judge | No judge run; first run per problem requests metadata from LeetCode | Avoids repeated judge submissions |
+| 100 test runs | 500 KB - 1 MB to judge | Metadata request is cached per problem for the page session | Avoids repeated judge submissions |
 
 Trade-off favors local execution after 3-5 problems.
 
@@ -282,6 +283,8 @@ Trade-off favors local execution after 3-5 problems.
 3. **Memory:** Large test inputs may exceed Web Worker memory limits. Use LeetCode servers for stress testing.
 
 4. **Type Coverage:** Graph Node, N-ary Tree, NestedInteger not yet supported.
+5. **Metadata fallback:** Visible examples can fall back to page parsing, but custom tests may not have the type and design metadata needed for linked-list, tree, and design-problem inputs.
+6. **Integration verification:** The extension has not yet been verified across live LeetCode problem pages and editor states.
 
 ---
 
@@ -395,7 +398,7 @@ A: Better resource allocation. Servers can focus on submissions, hidden test val
 A: No. ZeroWait only runs visible test cases that are already public on the problem page. Final submission and hidden test validation still happen on LeetCode's servers.
 
 **Q: What about solution sharing / plagiarism?**  
-A: ZeroWait does not store, transmit, or share code. All execution is local. It does not interact with any external services beyond the initial Pyodide CDN load.
+A: ZeroWait does not collect, store, or send solution code to its own servers. It requests problem metadata from LeetCode and loads Pyodide from jsDelivr; see Security & Privacy for details.
 
 **Q: Why 6MB for Pyodide?**  
 A: Pyodide is a full CPython interpreter compiled to WebAssembly, including standard library. This enables complete Python compatibility. Future versions may support lazy loading to reduce initial download.
@@ -413,18 +416,14 @@ A: Open an issue on GitHub with: problem URL, expected behavior, actual behavior
 
 ## Security & Privacy
 
-### Data Collection
-ZeroWait does not collect, store, or transmit any user data. Zero analytics. Zero tracking.
+### Data Collection and Network Requests
+ZeroWait has no analytics or telemetry service. On the first local run for a problem in the current page session, it sends a same-origin GraphQL request to LeetCode for that problem's metadata and visible examples; the request uses LeetCode's CSRF cookie and browser credentials. The query includes the problem slug, not solution code or custom test input. The browser also downloads the pinned Pyodide runtime from jsDelivr when the extension initializes and the runtime is not cached. Solution code and test cases are passed from the page to a local Web Worker for execution; ZeroWait does not send them to a ZeroWait-operated server.
 
 ### Code Execution
-All code execution happens in an isolated Web Worker with timeout protection. Malicious code cannot:
-- Access the DOM
-- Make network requests
-- Access localStorage or cookies
-- Escape the Web Worker sandbox
+Python runs in a Web Worker so ordinary test execution does not block the page, and a timeout terminates an unresponsive worker. A Worker has no direct DOM access, but it runs in the browser and should not be treated as a hardened sandbox for hostile code. Only run code you trust.
 
 ### External Dependencies
-The only external dependency is Pyodide, loaded from the jsDelivr CDN. This is a one-time download per session, cached by the browser.
+Pyodide 0.26.4 is loaded from the jsDelivr CDN. The browser may cache the download; an internet connection may be needed when it is not cached.
 
 ### Permissions
 ZeroWait requests minimal permissions:

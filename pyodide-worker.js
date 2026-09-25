@@ -29,8 +29,16 @@ async function loadRuntime(harnessSource) {
   }
 }
 
-function runTests(userCode, testCases) {
-  return testCases.map((testCase) => {
+function runTests(userCode, testCases, runId) {
+  const results = [];
+  for (let index = 0; index < testCases.length; index++) {
+    self.postMessage({
+      type: 'progress',
+      runId,
+      currentCase: index + 1,
+      totalCases: testCases.length
+    });
+    const testCase = testCases[index];
     const result = {
       input: testCase.display,
       expected: testCase.expected,
@@ -49,8 +57,9 @@ function runTests(userCode, testCases) {
     } catch (error) {
       result.error = String(error.message || error);
     }
-    return result;
-  });
+    results.push(result);
+  }
+  return results;
 }
 
 self.addEventListener('message', async (event) => {
@@ -65,7 +74,7 @@ self.addEventListener('message', async (event) => {
         self.postMessage({ type: 'error', runId: payload.runId, error: 'Python runtime is not loaded yet.' });
         return;
       }
-      self.postMessage({ type: 'results', runId: payload.runId, results: runTests(payload.userCode, payload.testCases) });
+      self.postMessage({ type: 'results', runId: payload.runId, results: runTests(payload.userCode, payload.testCases, payload.runId) });
       break;
     default:
       self.postMessage({ type: 'error', error: `Unknown message type: ${type}` });

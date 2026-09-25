@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ZeroWait - LeetCode Local Test Runner",
   "version": "0.3.0",
-  "description": "Run LeetCode Python tests locally in your browser. Instant feedback under 300ms with zero server wait. Custom test cases, complete privacy, offline-ready.",
+  "description": "Run visible LeetCode Python examples locally in a Web Worker. Requires a network connection to load Pyodide when it is not cached.",
   "author": "ZeroWait Contributors",
   "homepage_url": "https://github.com/pravinraj/ZeroWait",
   "minimum_chrome_version": "111",

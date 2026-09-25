@@ -92,6 +92,11 @@ class ZeroWait {
         this.displayResults(this.gradeResults(data.results));
         break;
 
+      case 'progress':
+        if (data.runId !== this.runId) return;
+        this.updateRunProgress(data);
+        break;
+
       case 'error':
         if (data.runId !== undefined && data.runId !== this.runId) return;
         this.finishRun();
@@ -134,6 +139,56 @@ class ZeroWait {
       '(possible infinite loop). The Python runtime is restarting.'
     );
     this.restartWorker();
+  }
+
+  showRunProgress() {
+    this.showPanel(`
+      <div class="zerowait-header zerowait-run-header">
+        <h3><span class="zerowait-mini-summary zerowait-run-mini-summary">Preparing…</span><span class="zerowait-full-title"><span class="zerowait-brand">ZeroWait</span><span class="zerowait-title-divider" aria-hidden="true"></span>Test run</span></h3>
+        <div class="zerowait-header-actions">
+          <button type="button" class="zerowait-reset-position" aria-label="Reset panel position" title="Reset position">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 8V4m0 0h4M4 4l5 5"/><path d="M20 16v4m0 0h-4m4 0-5-5"/><path d="M15 9l5-5m0 0v4m0-4h-4"/><path d="M9 15l-5 5m0 0v-4m0 4h4"/>
+            </svg>
+          </button>
+          <button class="zerowait-minimize" aria-label="Minimize">−</button>
+          <button class="zerowait-close" aria-label="Close">×</button>
+        </div>
+        <div class="zerowait-progress-bar"><div class="zerowait-progress-fill"></div></div>
+      </div>
+      <div class="zerowait-run-progress" role="status" aria-live="polite">
+        <div class="zerowait-run-progress-heading">
+          <strong class="zerowait-run-progress-label">Preparing examples…</strong>
+          <span class="zerowait-run-progress-detail">Getting your code and visible examples ready.</span>
+        </div>
+        <div class="zerowait-run-progress-track is-indeterminate" role="progressbar" aria-label="Example run progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="zerowait-run-progress-fill"></div>
+        </div>
+      </div>
+    `);
+  }
+
+  updateRunProgress({ currentCase, totalCases }) {
+    if (!this.resultsPanel?.querySelector('.zerowait-run-progress')) this.showRunProgress();
+    const label = this.resultsPanel.querySelector('.zerowait-run-progress-label');
+    const detail = this.resultsPanel.querySelector('.zerowait-run-progress-detail');
+    const track = this.resultsPanel.querySelector('.zerowait-run-progress-track');
+    const fill = this.resultsPanel.querySelector('.zerowait-run-progress-fill');
+    const miniSummary = this.resultsPanel.querySelector('.zerowait-run-mini-summary');
+    const compactFill = this.resultsPanel.querySelector('.zerowait-progress-fill');
+    if (!label || !detail || !track || !fill || !totalCases) return;
+
+    const completed = Math.max(0, currentCase - 1);
+    const remaining = Math.max(0, totalCases - currentCase);
+    label.textContent = `Running example ${currentCase} of ${totalCases}`;
+    detail.textContent = `${completed} completed · ${remaining} remaining after this`;
+    if (miniSummary) miniSummary.textContent = `${currentCase}/${totalCases}`;
+    track.classList.remove('is-indeterminate');
+    track.setAttribute('aria-valuemax', String(totalCases));
+    track.setAttribute('aria-valuenow', String(completed));
+    track.setAttribute('aria-valuetext', `Example ${currentCase} of ${totalCases} running; ${remaining} remaining after this`);
+    fill.style.width = `${(completed / totalCases) * 100}%`;
+    if (compactFill) compactFill.style.width = `${(completed / totalCases) * 100}%`;
   }
 
   // ---------------------------------------------------------------------------
@@ -658,6 +713,7 @@ class ZeroWait {
     this.isRunning = true;
     const runId = ++this.runId;
     this.updateButtonState();
+    this.showRunProgress();
 
     try {
       const [userCode, testCases] = await Promise.all([this.getUserCode(), this.buildTestCases()]);

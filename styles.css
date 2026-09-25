@@ -155,6 +155,14 @@
 .zerowait-summary.failure, .zerowait-test-case.failed .zerowait-icon { color: var(--zw-danger); }
 .zerowait-summary.unknown, .zerowait-test-case.unknown .zerowait-icon { color: var(--zw-warning); }
 .zerowait-summary-detail { display: flex; gap: 12px; align-items: center; font-size: 12px; color: var(--zw-muted); }
+.zerowait-run-progress { display: flex; flex-direction: column; gap: 18px; padding: 24px 20px; }
+.zerowait-run-progress-heading { display: flex; flex-direction: column; gap: 5px; }
+.zerowait-run-progress-label { color: var(--zw-text); font-size: 15px; font-weight: 600; }
+.zerowait-run-progress-detail { color: var(--zw-muted); font-size: 12px; }
+.zerowait-run-progress-track { position: relative; height: 6px; overflow: hidden; border-radius: 999px; background: var(--zw-border); }
+.zerowait-run-progress-fill { width: 0; height: 100%; border-radius: inherit; background: var(--zw-focus); transition: width 180ms ease; }
+.zerowait-run-progress-track.is-indeterminate .zerowait-run-progress-fill { width: 34%; animation: zerowait-progress-sweep 1.2s ease-in-out infinite alternate; }
+@keyframes zerowait-progress-sweep { from { transform: translateX(-10%); } to { transform: translateX(205%); } }
 .zerowait-local-note { margin: 0; color: var(--zw-muted); font-size: 11px; }
 .zerowait-result-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--zw-border); }
 .zerowait-result-tools button { border: 0; background: transparent; color: var(--zw-muted); font-size: 11px; cursor: pointer; }
@@ -254,6 +262,7 @@
 .zerowait-results.minimized .zerowait-result-tools,
 .zerowait-results.minimized .zerowait-content,
 .zerowait-results.minimized .zerowait-error-message,
+.zerowait-results.minimized .zerowait-run-progress,
 .zerowait-results.minimized .zerowait-full-title,
 .zerowait-results.minimized .zerowait-minimize { display: none; }
 .zerowait-results.minimized .zerowait-header { border-bottom: 0; padding: 8px 10px 10px 14px; cursor: pointer; }
@@ -294,4 +303,6 @@
   .zerowait-custom-container, .zerowait-toggle-icon { transition-duration: 0.01ms; }
 }
 .zerowait-results button:disabled { opacity: .5; cursor: wait; }
+.zerowait-results .zerowait-reset-position:disabled { cursor: not-allowed; }
+.zerowait-results .zerowait-reset-position:disabled:hover { background: transparent; color: var(--zw-muted); }
 .zerowait-custom-toggle:focus-visible, .zerowait-custom-actions button:focus-visible { outline: 2px solid var(--zw-focus); outline-offset: 2px; }

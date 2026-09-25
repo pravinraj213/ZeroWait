@@ -160,7 +160,7 @@ class ZeroWait {
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" fill="currentColor">
           <path d="M437.2 403.5L320 215V64h8c13.3 0 24-10.7 24-24V24c0-13.3-10.7-24-24-24H120c-13.3 0-24 10.7-24 24v16c0 13.3 10.7 24 24 24h8v151L10.8 403.5C-18.5 450.6 15.3 512 70.9 512h306.2c55.7 0 89.4-61.5 60.1-108.5zM137.9 320l48.2-77.6c3.7-5.2 5.8-11.6 5.8-18.4V64h64v160c0 6.9 2.2 13.2 5.8 18.4l48.2 77.6h-172z"/>
         </svg>
-      </span><span class="zerowait-button-label">Test</span><kbd class="zerowait-button-shortcut">Alt+↵</kbd>
+      </span>
     `;
     button.addEventListener('click', () => this.handleButtonClick());
     
@@ -234,30 +234,22 @@ class ZeroWait {
       button.disabled = true;
       button.setAttribute('aria-label', 'Running tests');
       button.title = 'Running tests…';
-      button.querySelector('.zerowait-button-label').textContent = 'Running…';
-      button.querySelector('.zerowait-button-shortcut').textContent = '';
-      button.querySelector('.zerowait-button-icon').hidden = false;
+      button.dataset.state = 'running';
     } else if (this.runtimeState === 'ready') {
       button.disabled = false;
-      button.setAttribute('aria-label', 'Test');
+      button.setAttribute('aria-label', 'Run local tests');
       button.title = 'Test (Alt+Enter)';
-      button.querySelector('.zerowait-button-label').textContent = 'Test';
-      button.querySelector('.zerowait-button-shortcut').textContent = 'Alt+↵';
-      button.querySelector('.zerowait-button-icon').hidden = false;
+      button.dataset.state = 'ready';
     } else if (this.runtimeState === 'failed') {
       button.disabled = false;
       button.setAttribute('aria-label', 'Retry');
       button.title = 'Retry';
-      button.querySelector('.zerowait-button-label').textContent = 'Retry';
-      button.querySelector('.zerowait-button-shortcut').textContent = '';
-      button.querySelector('.zerowait-button-icon').hidden = true;
+      button.dataset.state = 'failed';
     } else {
       button.disabled = true;
       button.setAttribute('aria-label', 'Preparing Python runtime');
       button.title = 'Preparing Python…';
-      button.querySelector('.zerowait-button-label').textContent = 'Preparing…';
-      button.querySelector('.zerowait-button-shortcut').textContent = '';
-      button.querySelector('.zerowait-button-icon').hidden = false;
+      button.dataset.state = 'loading';
     }
   }
 
@@ -850,7 +842,7 @@ class ZeroWait {
         ? '<button class="zerowait-delete-custom-btn" title="Delete custom test" aria-label="Delete custom test"><svg viewBox="0 0 16 16" fill="currentColor" width="12" height="12"><path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0V6z"/><path d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1v1zM4.118 4L4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4H4.118zM2.5 3V2h11v1h-11z"/></svg></button>'
         : '';
 
-      const expanded = result.status !== 'passed' || index === 0;
+      const expanded = false;
       const statusLabel = { passed: 'Passed', failed: 'Failed', unknown: 'Review' }[result.status];
       html += `
         <div class="zerowait-test-case ${result.status} ${expanded ? '' : 'collapsed'} ${isCustom ? 'zerowait-custom-case' : ''}">

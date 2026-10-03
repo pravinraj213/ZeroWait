@@ -37,7 +37,6 @@ Thumbs.db
 
 # Dev tooling
 dev/node_modules/
-dev/package-lock.json
 
 # Bulk scraped LeetCode data (regenerate: cd dev && python3 getlist.py && python3 getmeta.py)
 dev/data/all.json
@@ -48,3 +47,9 @@ dev/out/
 
 # Freebuff session metadata
 .freebuff/
+
+# Local credentials and environment configuration
+.env
+.env.*
+!.env.example
+.aws/

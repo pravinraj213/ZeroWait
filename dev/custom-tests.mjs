@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { JSDOM } from 'jsdom';
+import { loadContentClass } from './load-content.mjs';
 
-const dom = new JSDOM('<body></body>', { url: 'https://leetcode.com/problems/two-sum/' });
-Object.assign(globalThis, { window: dom.window, document: dom.window.document, Node: dom.window.Node, DOMParser: dom.window.DOMParser });
-window.__zerowaitLoaded = true;
-const source = fs.readFileSync(new URL('../content.js', import.meta.url), 'utf8');
-new Function(source.replace('})(); // End of IIFE', 'window.TestZeroWait = ZeroWait; })();'))();
-const z = new window.TestZeroWait();
+const dom = new JSDOM('<body></body>', { url: 'https://leetcode.com/problems/two-sum/', pretendToBeVisual: true });
+Object.assign(globalThis, {
+  window: dom.window,
+  document: dom.window.document,
+  Node: dom.window.Node,
+  DOMParser: dom.window.DOMParser,
+  requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window)
+});
+const ZeroWait = loadContentClass();
+const z = new ZeroWait();
 const problem = slug => {
   const q = JSON.parse(fs.readFileSync(new URL('data/samples/' + slug + '.json', import.meta.url))).data.question;
   return { meta: JSON.parse(q.metaData), examples: q.exampleTestcaseList, exampleText: q.exampleTestcases, content: q.content };

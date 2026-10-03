@@ -4,7 +4,7 @@
   "version": "0.3.0",
   "description": "Run visible LeetCode Python examples locally in a Web Worker. Requires a network connection to load Pyodide when it is not cached.",
   "author": "ZeroWait Contributors",
-  "homepage_url": "https://github.com/pravinraj/ZeroWait",
+  "homepage_url": "https://github.com/pravinraj213/ZeroWait",
   "minimum_chrome_version": "111",
   "permissions": [],
   "host_permissions": [

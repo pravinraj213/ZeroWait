@@ -1,17 +1,20 @@
 {
   "name": "zerowait-dev",
   "version": "1.0.0",
-  "description": "",
+  "description": "Fixture and custom-input checks for the ZeroWait browser extension",
   "scripts": {
-    "test": "node e2e.mjs",
+    "test": "node e2e.mjs && node custom-tests.mjs",
     "test:custom": "node custom-tests.mjs",
     "survey": "node survey.mjs"
   },
   "keywords": [],
   "type": "module",
   "dependencies": {
-    "jsdom": "*",
+    "jsdom": "30.1.1",
     "pyodide": "0.26.4"
   },
-  "private": true
+  "private": true,
+  "engines": {
+    "node": ">=22.22.2"
+  }
 }

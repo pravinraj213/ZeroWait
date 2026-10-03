@@ -16,6 +16,7 @@
 import { JSDOM } from 'jsdom';
 import { loadPyodide } from 'pyodide';
 import fs from 'fs';
+import { loadContentClass } from './load-content.mjs';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const META = new URL('data/meta.jsonl', import.meta.url).pathname;
@@ -26,8 +27,7 @@ const LIMIT = limitArg >= 0 ? Number(process.argv[limitArg + 1]) : Infinity;
 
 const dom = new JSDOM('<body></body>', { url: 'https://leetcode.com/problems/two-sum/' });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, DOMParser: dom.window.DOMParser, Node: dom.window.Node });
-window.__zerowaitLoaded = true;
-const ZeroWait = new Function(fs.readFileSync(`${ROOT}/content.js`, 'utf8') + '\nreturn ZeroWait;')();
+const ZeroWait = loadContentClass();
 const z = new ZeroWait();
 
 const py = await loadPyodide();

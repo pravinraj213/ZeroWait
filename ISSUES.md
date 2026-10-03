@@ -1,42 +1,49 @@
-# ZeroWait — Current Known Issues
+# ZeroWait — Known issues and release checks
 
-**Last reviewed:** September 25, 2026
+Last reviewed: October 3, 2026
 
-This file tracks current release risks. The false-positive and custom-test findings from the earlier review are listed under resolved items; they are no longer open issues in the current code.
+The repository is ready for development and review. Version 0.3.0 remains experimental; automated fixture checks do not establish live browser compatibility or parity with LeetCode's judge.
 
-## Open
+## Open issues
 
-### Automated end-to-end test loader
+### Live LeetCode integration needs verification
 
-`dev/e2e.mjs` evaluates `content.js` and then tries to return `ZeroWait` from outside the file's IIFE. The class is scoped inside that IIFE, so the loader cannot access it. Fix the test seam so the end-to-end suite can exercise the production class without changing runtime behavior.
+A manual Chrome/Edge integration pass is still required for installation, Pyodide CDN loading, browser policies, editor/language detection, toolbar rerenders, page navigation, metadata fallback, custom tests, and worker timeout/restart behavior. The automated suite uses jsdom and Node-hosted Pyodide, not an installed extension.
 
-### Live LeetCode verification
+### Nested unordered outputs can show false failures
 
-The extension still needs a manual integration pass on live LeetCode pages, including toolbar rerenders, Python language selection, metadata fallback, custom tests, and runtime loading.
+The general any-order comparator ignores outer collection order but preserves nested order. A correct Group Anagrams solution can therefore fail the first bundled example when strings within a group appear in a different order. The automated suite explicitly asserts this known mismatch. Fixing it needs problem-specific comparison rules; recursively sorting every array would incorrectly accept outputs where nested order matters.
 
-### Metadata-dependent custom test inputs
+### Metadata-dependent custom inputs
 
-Custom tests use problem metadata when the GraphQL request succeeds. If metadata is unavailable, custom inputs fall back to generic parsing; inputs that need LeetCode type conversion or design-problem metadata may not work. See [README limitations](README.md#limitations).
+When GraphQL metadata is unavailable, custom inputs use generic parsing. Linked-list, tree, and design inputs may not have the types or operation metadata required for correct conversion. Use LeetCode's native Run when local conversion fails.
 
-### Unsupported problem types
+### Unsupported problem interfaces and validators
 
-Graph Node, N-ary Tree Node, NestedInteger, and interactive APIs such as `isBadVersion` and `guess` are not supported. Hidden test cases always require LeetCode Submit.
+Graph/N-ary `Node`, `NestedInteger`, and interactive APIs such as `isBadVersion` and `guess` are not implemented. Multiple-valid-answer problems and special validators are not fully modeled. Hidden cases remain server-side.
 
-## Previously reported issues now addressed in the current code
+### Runtime resources and coarse timeout
 
-| Finding | Current behavior |
+The first uncached Pyodide download can be slow or fail. Execution uses local CPU/memory with no explicit memory cap. The timeout is for the whole run (`3000 + 2000 × case count` milliseconds), not independently enforced per case. Excessive output is truncated for display after capture, so it can still consume memory while running.
+
+## Addressed findings
+
+| Finding | Current behavior / coverage |
 | --- | --- |
-| Partial-return count could be ignored | The grader checks the returned count against the expected count before passing a case. |
-| “Any order” comparison reordered nested values | The comparator matches outer items while preserving each item's nested order. |
-| Custom tests discarded metadata | Custom tests reuse available problem metadata and the regular input conversion path. |
-| Multiline examples could be truncated | The page parser normalizes whitespace between labels and example values. |
-| Explicit `null` was treated as missing | A non-empty expected value of `null` is parsed and compared; leaving the field blank requests manual review. |
-
-Keep regression coverage for these cases when changing the grader or input parser.
+| Fixture and survey loaders could not access the IIFE-scoped class | A shared test-only loader exposes the class in the evaluated copy; production code is unchanged. |
+| Fixture failures only printed logs | Unexpected verdicts or exceptions now produce a failing exit status. |
+| Partial-return counts could be ignored | Grading checks returned counts; regression assertions verify mismatches fail. |
+| Any-order comparison reordered nested values | Nested order is preserved and covered; the resulting Group Anagrams limitation is tracked above. |
+| Custom tests discarded metadata | Custom tests reuse metadata; checks cover linked lists, trees, mutation, and design cases. |
+| Explicit null was treated as missing | Null is a known expected value; blank expected output requires manual review. |
+| Multiline parsing and custom drafts needed coverage | Fixtures cover multiline examples; custom checks cover validation, drafts, clearing, and busy state. |
 
 ## Release checks
 
-- [ ] Repair the end-to-end test loader and run the automated suite.
-- [ ] Add or retain regression coverage for the resolved findings above.
-- [ ] Verify the extension on live LeetCode problems and editor states.
-- [ ] Confirm the README privacy and metadata-flow description against any network or runtime changes.
+- [x] Repair fixture and survey loaders.
+- [x] Run fixture, grader, and custom-input regression checks.
+- [x] Remove unverified performance claims and document actual network/permission behavior.
+- [x] Add pinned dependencies, an npm lockfile, and CI checks.
+- [ ] Verify the unpacked extension on live LeetCode pages in Chrome and Edge.
+- [ ] Resolve or explicitly retain special-validator limitations before claiming judge parity.
+- [ ] Collect reproducible cold/warm latency measurements before making benchmark claims.

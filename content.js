@@ -497,7 +497,7 @@ class ZeroWait {
     const meta = problem?.meta;
     if (meta) {
       const count = meta.systemdesign || meta.classname ? 2 : (meta.params || []).length;
-      if (lines.length !== count) fail('Expected ' + count + ' input lines, one JSON value per parameter.');
+      if (lines.length !== count) fail('Enter ' + count + ' lines: one value for each parameter, in order.');
       if (meta.systemdesign || meta.classname) {
         const [ops, args] = lines.map(line => JSON.parse(line));
         if (!Array.isArray(ops) || !Array.isArray(args) || !ops.length ||
@@ -787,26 +787,31 @@ class ZeroWait {
   // ---------------------------------------------------------------------------
 
   displayResults(results) {
-    const passCount = results.filter((r) => r.status === 'passed').length;
-    const failCount = results.filter((r) => r.status === 'failed').length;
-    if (failCount === 0) this.showFailedOnly = false;
+    const customIndex = this.pendingTestCases.findIndex((testCase) => testCase.isCustom);
+    const exampleResults = results.filter((_, index) => index !== customIndex);
+    const customResult = customIndex >= 0 ? results[customIndex] : null;
+    const passCount = exampleResults.filter((r) => r.status === 'passed').length;
+    const failCount = exampleResults.filter((r) => r.status === 'failed').length;
+    const allFailCount = results.filter((r) => r.status === 'failed').length;
+    if (allFailCount === 0) this.showFailedOnly = false;
     const totalTime = results.reduce((sum, r) => sum + (r.timeMs || 0), 0);
-    const summaryClass = failCount > 0 ? 'failure' : passCount === results.length ? 'success' : 'unknown';
-    const summaryText = failCount > 0
-      ? (results.some((r) => r.error) ? 'Runtime error' : 'Some examples failed')
-      : passCount === results.length ? 'All visible examples passed' : 'Review results';
+    const summaryClass = allFailCount > 0 ? 'failure' : results.every((r) => r.status === 'passed') ? 'success' : 'unknown';
+    const summaryText = allFailCount > 0
+      ? (results.some((r) => r.error) ? 'Runtime error' : customResult?.status === 'failed' && failCount === 0 ? 'Custom test failed' : 'Some examples failed')
+      : results.every((r) => r.status === 'passed') ? 'All tests passed'
+        : customResult?.status === 'unknown' ? 'Review custom test output' : 'Review results';
     
     // Status icon SVG - simple and clean like LeetCode
-    const statusIcon = failCount > 0 
+    const statusIcon = allFailCount > 0
       ? '<svg viewBox="0 0 16 16" fill="currentColor" style="width:0.875rem;height:0.875rem;display:inline-block;vertical-align:middle;margin-right:0.25rem"><path d="M2.146 2.854a.5.5 0 1 1 .708-.708L8 7.293l5.146-5.147a.5.5 0 0 1 .708.708L8.707 8l5.147 5.146a.5.5 0 0 1-.708.708L8 8.707l-5.146 5.147a.5.5 0 0 1-.708-.708L7.293 8 2.146 2.854z"/></svg>'
-      : passCount === results.length 
+      : results.length > 0 && results.every((result) => result.status === 'passed')
       ? '<svg viewBox="0 0 16 16" fill="currentColor" style="width:0.875rem;height:0.875rem;display:inline-block;vertical-align:middle;margin-right:0.25rem"><path d="M13.854 3.646a.5.5 0 0 1 0 .708l-7 7a.5.5 0 0 1-.708 0l-3.5-3.5a.5.5 0 1 1 .708-.708L6.5 10.293l6.646-6.647a.5.5 0 0 1 .708 0z"/></svg>'
       : '<svg viewBox="0 0 16 16" fill="currentColor" style="width:0.875rem;height:0.875rem;display:inline-block;vertical-align:middle;margin-right:0.25rem"><path d="M8.982 1.566a1.13 1.13 0 0 0-1.96 0L.165 13.233c-.457.778.091 1.767.98 1.767h13.713c.889 0 1.438-.99.98-1.767L8.982 1.566zM8 5c.535 0 .954.462.9.995l-.35 3.507a.552.552 0 0 1-1.1 0L7.1 5.995A.905.905 0 0 1 8 5zm.002 6a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/></svg>';
     
-    const miniSummary = `${statusIcon}${passCount}/${results.length} visible examples · ${this.formatTime(totalTime)}`;
+    const miniSummary = `${statusIcon}${passCount}/${exampleResults.length} examples${customResult ? ` · Custom ${customResult.status}` : ''} · ${this.formatTime(totalTime)}`;
     
     // Progress bar
-    const progressPercent = (passCount / results.length) * 100;
+    const progressPercent = exampleResults.length ? (passCount / exampleResults.length) * 100 : 0;
     const progressBar = `
       <div class="zerowait-progress-bar">
         <div class="zerowait-progress-fill" style="width: ${progressPercent}%"></div>
@@ -829,11 +834,11 @@ class ZeroWait {
       </div>
       <div class="zerowait-summary ${summaryClass}" role="status">
         <span class="zerowait-summary-status">${statusIcon}${summaryText}</span>
-        <span class="zerowait-summary-detail"><span>${passCount} of ${results.length} visible examples passed</span><span class="zerowait-summary-time">${this.formatTime(totalTime)}</span></span>
-        <p class="zerowait-local-note">This checks visible examples locally. LeetCode’s hidden tests still determine submission results.</p>
+        <span class="zerowait-summary-detail"><span>${passCount} of ${exampleResults.length} visible examples passed${customResult ? ` · Custom test: ${customResult.status === 'passed' ? 'passed' : customResult.status === 'failed' ? 'failed' : 'output only'}` : ''}</span><span class="zerowait-summary-time">${this.formatTime(totalTime)}</span></span>
+        <p class="zerowait-local-note">Local check only. LeetCode’s hidden tests still determine submission results.</p>
       </div>
       <div class="zerowait-result-tools">
-        ${failCount > 0 ? `<button type="button" class="zerowait-filter-btn" aria-pressed="${this.showFailedOnly}">${this.showFailedOnly ? 'Show all cases' : 'Show errors only'}</button>` : ''}
+        ${allFailCount > 0 ? `<button type="button" class="zerowait-filter-btn" aria-pressed="${this.showFailedOnly}">${this.showFailedOnly ? 'Show all cases' : 'Show errors only'}</button>` : ''}
         <span class="zerowait-case-tools"><button type="button" class="zerowait-toggle-cases">Expand all</button></span>
       </div>
       <div class="zerowait-content">
@@ -931,7 +936,7 @@ class ZeroWait {
           <span>Custom test case</span>
         </button>
         <div id="zerowait-custom-editor" class="zerowait-custom-container" hidden>
-          <p id="zerowait-custom-help" class="zerowait-custom-help">Enter one JSON value per line in the order shown by the function signature.</p>
+          <p id="zerowait-custom-help" class="zerowait-custom-help">Enter each input on its own line, in parameter order. For example, for nums and k, put the nums list first and k on the next line.</p>
           <div class="zerowait-custom-field">
             <label class="zerowait-custom-label" for="zerowait-custom-input">Input</label>
             <textarea id="zerowait-custom-input" class="zerowait-custom-input" placeholder="[1,2,3]&#10;4" rows="3" spellcheck="false" aria-describedby="zerowait-custom-help zerowait-custom-error"></textarea>
@@ -1033,12 +1038,13 @@ class ZeroWait {
       const problem = this.problemCache.get(slug);
       if (problem) {
         const meta = problem.meta;
+        const params = meta.params || [];
         help.textContent = meta.systemdesign || meta.classname
           ? `Design problem format: ${meta.classname || 'class name'} operations array on line 1, argument arrays on line 2.`
-          : 'Enter one JSON value per line, in this order: ' + (meta.params || []).map(p => `${p.name} (${p.type})`).join(', ') + '.';
+          : 'Enter each input on its own line, in this order: ' + params.map(p => p.name).join(', ') + '.';
         customInput.placeholder = problem.examples?.[0] || problem.exampleText || '';
       } else {
-        help.textContent = 'Metadata is unavailable. Enter JSON values for a standard function; design problems and typed nodes may need problem metadata.';
+        help.textContent = 'Enter each input on its own line, in the same order as the function parameters. Design problems and typed nodes may need problem metadata.';
       }
       const setExpanded = (expanded, remember = false) => {
         if (remember) this.customTestEditorState.set(slug, expanded);

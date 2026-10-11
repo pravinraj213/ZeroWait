@@ -489,7 +489,7 @@ class ZeroWait {
     };
     const parse = (text, label, field = 'input') => {
       try { return JSON.parse(text); }
-      catch { fail(label + ' must be valid JSON. Use double quotes for strings and null for empty nodes.', field); }
+      catch { fail(label + ' must be a valid value. Put text in double quotes; use null for an empty node.', field); }
     };
     if (!input.trim()) fail('Enter an input before running your test.');
     const lines = input.trim().split('\n').map(line => line.trim()).filter(Boolean);
@@ -513,7 +513,7 @@ class ZeroWait {
       ? { known: true, value: parse(expectedText, 'Expected output', 'expected'), raw: expectedText }
       : { known: false, value: null, raw: '(not provided)' };
     const testCase = problem
-      ? this.testCasesFromMetadata({ ...problem, examples: [lines.join('\n')] })[0]
+      ? this.testCasesFromMetadata({ ...problem, examples: [lines.join('\n')] }, true)[0]
       : { 
           display: lines.join('\n'), 
           anyOrder: false, 
@@ -524,13 +524,21 @@ class ZeroWait {
     return { ...testCase, expected: expectedResult, isCustom: true };
   }
 
-  testCasesFromMetadata({ meta, examples, exampleText, content }) {
+  testCasesFromMetadata({ meta, examples, exampleText, content }, preferProvidedExamples = false) {
     const doc = new DOMParser().parseFromString(content, 'text/html');
-    const outputs = this.extractExamples(doc.body).map((example) => example.output);
+    const descriptionExamples = this.extractExamples(doc.body).filter((example) => example.input);
+    const outputs = descriptionExamples.map((example) => example.output);
+    const isDesignProblem = Boolean(meta.systemdesign || meta.classname);
+    const hasPairedDescriptionExamples = !preferProvidedExamples && !isDesignProblem && descriptionExamples.length > 0 &&
+      descriptionExamples.every((example) => example.output !== null);
+    const providedExamples = examples?.length ? examples : (exampleText ? [exampleText] : []);
+    const inputExamples = hasPairedDescriptionExamples
+      ? descriptionExamples.map((example) => example.input)
+      : providedExamples;
     const anyOrder = ANY_ORDER_PATTERN.test(doc.body.textContent || '');
 
-    if (meta.systemdesign || meta.classname) {
-      const lines = examples?.length ? examples : [exampleText];
+    if (isDesignProblem) {
+      const lines = inputExamples;
       const ctorTypes = (Object.hasOwn(meta, 'constructor') ? meta.constructor.params || [] : []).map((p) => p.type);
       const methodTypes = Object.fromEntries((meta.methods || []).map((m) => [m.name, (m.params || []).map((p) => p.type)]));
       return lines.map((text, index) => {
@@ -547,7 +555,7 @@ class ZeroWait {
     }
 
     const params = meta.params || [];
-    let inputs = examples;
+    let inputs = inputExamples;
     if (!inputs?.length) {
       const lines = exampleText.split('\n');
       const size = Math.max(params.length, 1);
@@ -562,9 +570,15 @@ class ZeroWait {
 
     return inputs.map((text, index) => {
       const lines = text.split('\n');
-      const args = lines.map((line) => JSON.parse(line));
+      const parsedInput = hasPairedDescriptionExamples ? this.parseValue(text) : null;
+      const args = hasPairedDescriptionExamples
+        ? (params.length === 1 ? [parsedInput] : parsedInput)
+        : lines.map((line) => JSON.parse(line));
+      const display = hasPairedDescriptionExamples
+        ? args.map((value, i) => `${params[i]?.name || `Input ${i + 1}`} = ${JSON.stringify(value)}`).join('\n')
+        : lines.map((line, i) => (params[i] ? `${params[i].name} = ${line}` : line)).join('\n');
       return {
-        display: lines.map((line, i) => (params[i] ? `${params[i].name} = ${line}` : line)).join('\n'),
+        display,
         expected: this.parseExpected(outputs[index]),
         anyOrder,
         spec: {
@@ -936,16 +950,13 @@ class ZeroWait {
           <span>Custom test case</span>
         </button>
         <div id="zerowait-custom-editor" class="zerowait-custom-container" hidden>
-          <p id="zerowait-custom-help" class="zerowait-custom-help">Enter each input on its own line, in parameter order. For example, for nums and k, put the nums list first and k on the next line.</p>
+          <p id="zerowait-custom-help" class="zerowait-custom-help">Enter each value as shown in the LeetCode examples. Put lists in square brackets, text in quotes, and numbers as plain numbers.</p>
+          <div class="zerowait-custom-inputs"></div>
           <div class="zerowait-custom-field">
-            <label class="zerowait-custom-label" for="zerowait-custom-input">Input</label>
-            <textarea id="zerowait-custom-input" class="zerowait-custom-input" placeholder="[1,2,3]&#10;4" rows="3" spellcheck="false" aria-describedby="zerowait-custom-help zerowait-custom-error"></textarea>
-          </div>
-          <div class="zerowait-custom-field">
-            <label class="zerowait-custom-label" for="zerowait-custom-expected">Expected output <span>(optional; enter null to expect a null result)</span></label>
+            <label class="zerowait-custom-label" for="zerowait-custom-expected">Expected output <span>(optional)</span></label>
             <textarea id="zerowait-custom-expected" class="zerowait-custom-expected" placeholder="Leave blank to inspect the output" rows="2" spellcheck="false" aria-describedby="zerowait-expected-help zerowait-custom-error"></textarea>
           </div>
-          <p id="zerowait-expected-help" class="zerowait-custom-help">Leave blank to inspect the output without automatic comparison.</p>
+          <p id="zerowait-expected-help" class="zerowait-custom-help">Leave blank to see the output without comparison. Enter an expected value to check it; use null for a null result.</p>
           <p id="zerowait-custom-error" class="zerowait-custom-error" role="alert" hidden></p>
           <div class="zerowait-custom-actions">
             <button class="zerowait-custom-run-btn" aria-label="Run all tests including custom test">
@@ -1023,28 +1034,63 @@ class ZeroWait {
     });
     
     // Handle inline custom test input
-    const customInput = this.resultsPanel.querySelector('.zerowait-custom-input');
+    const customInputsContainer = this.resultsPanel.querySelector('.zerowait-custom-inputs');
     const customExpected = this.resultsPanel.querySelector('.zerowait-custom-expected');
     const customRunBtn = this.resultsPanel.querySelector('.zerowait-custom-run-btn');
     const customClearBtn = this.resultsPanel.querySelector('.zerowait-custom-clear-btn');
     const customToggle = this.resultsPanel.querySelector('.zerowait-custom-toggle');
     const customContainer = this.resultsPanel.querySelector('.zerowait-custom-container');
     
-    if (customInput && customExpected && customToggle && customContainer) {
+    if (customInputsContainer && customExpected && customToggle && customContainer) {
       const slug = this.getSlug();
       const saved = this.customTestDrafts.get(slug) || this.customTestCases.get(slug);
       const errorBox = this.resultsPanel.querySelector('.zerowait-custom-error');
       const help = this.resultsPanel.querySelector('#zerowait-custom-help');
       const problem = this.problemCache.get(slug);
+      const meta = problem?.meta;
+      const isDesignProblem = Boolean(meta?.systemdesign || meta?.classname);
+      const params = isDesignProblem
+        ? [{ name: 'Operations', exampleIndex: 0 }, { name: 'Arguments', exampleIndex: 1 }]
+        : (meta?.params || []);
+      const sampleLines = (problem?.examples?.[0] || problem?.exampleText || '').split('\n');
+      const inputFields = [];
+      const hasSeparateFields = params.length > 0;
+      const inputDefinitions = params.length
+        ? params.map((param, index) => ({ name: param.name || `Input ${index + 1}`, example: sampleLines[index] || '' }))
+        : [{ name: 'Input', example: problem?.examples?.[0] || problem?.exampleText || '[1, 2, 3]\n4', multiline: true }];
+      inputDefinitions.forEach((definition, index) => {
+        const field = document.createElement('div');
+        field.className = 'zerowait-custom-field';
+        const label = document.createElement('label');
+        label.className = 'zerowait-custom-label';
+        label.htmlFor = `zerowait-custom-input-${index}`;
+        label.textContent = `${definition.name} =`;
+        const textarea = document.createElement('textarea');
+        textarea.id = label.htmlFor;
+        textarea.className = 'zerowait-custom-input';
+        textarea.placeholder = definition.example;
+        textarea.rows = definition.multiline ? 3 : 1;
+        textarea.spellcheck = false;
+        textarea.setAttribute('aria-describedby', 'zerowait-custom-help zerowait-custom-error');
+        field.append(label, textarea);
+        customInputsContainer.append(field);
+        inputFields.push(textarea);
+      });
+      const getInputValue = () => hasSeparateFields ? inputFields.map((field) => field.value).join('\n') : inputFields[0].value;
+      const setInputValue = (value) => {
+        if (!hasSeparateFields) {
+          inputFields[0].value = value || '';
+          return;
+        }
+        const lines = String(value || '').split('\n');
+        inputFields.forEach((field, index) => { field.value = lines[index] || ''; });
+      };
       if (problem) {
-        const meta = problem.meta;
-        const params = meta.params || [];
-        help.textContent = meta.systemdesign || meta.classname
+        help.textContent = isDesignProblem
           ? `Design problem format: ${meta.classname || 'class name'} operations array on line 1, argument arrays on line 2.`
-          : 'Enter each input on its own line, in this order: ' + params.map(p => p.name).join(', ') + '.';
-        customInput.placeholder = problem.examples?.[0] || problem.exampleText || '';
+          : 'Enter each value as shown in the LeetCode examples. Put lists in square brackets, text in quotes, and numbers as plain numbers.';
       } else {
-        help.textContent = 'Enter each input on its own line, in the same order as the function parameters. Design problems and typed nodes may need problem metadata.';
+        help.textContent = 'Enter each value as shown in the LeetCode examples. Put lists in square brackets, text in quotes, and numbers as plain numbers.';
       }
       const setExpanded = (expanded, remember = false) => {
         if (remember) this.customTestEditorState.set(slug, expanded);
@@ -1069,7 +1115,7 @@ class ZeroWait {
       };
       let defaultExpanded = false;
       if (saved) {
-        customInput.value = saved.input;
+        setInputValue(saved.input);
         customExpected.value = saved.expected;
         const isShowingResults = Array.isArray(results);
         const customTestIndex = isShowingResults
@@ -1091,21 +1137,21 @@ class ZeroWait {
         : defaultExpanded);
       customToggle.addEventListener('click', () => {
         setExpanded(customContainer.hidden || customContainer.classList.contains('is-collapsed'), true);
-        if (!customContainer.hidden) customInput.focus();
+        if (!customContainer.hidden) inputFields[0]?.focus();
       });
       const clearError = () => {
         errorBox.hidden = true;
-        customInput.removeAttribute('aria-invalid');
+        inputFields.forEach((field) => field.removeAttribute('aria-invalid'));
         customExpected.removeAttribute('aria-invalid');
       };
       const saveDraft = () => {
-        this.customTestDrafts.set(slug, { input: customInput.value, expected: customExpected.value });
+        this.customTestDrafts.set(slug, { input: getInputValue(), expected: customExpected.value });
         clearError();
       };
       const runCustomTest = () => {
         if (this.isRunning) return;
         clearError();
-        const draft = { input: customInput.value, expected: customExpected.value };
+        const draft = { input: getInputValue(), expected: customExpected.value };
         try {
           this.createCustomTestCase(draft, problem);
           if (this.runtimeState !== 'ready' || !this.worker) {
@@ -1120,7 +1166,7 @@ class ZeroWait {
           errorBox.textContent = error.message;
           errorBox.hidden = false;
           if (error.field) {
-            const field = error.field === 'expected' ? customExpected : customInput;
+            const field = error.field === 'expected' ? customExpected : inputFields[0];
             field.setAttribute('aria-invalid', 'true');
             field.focus();
           }
@@ -1133,20 +1179,20 @@ class ZeroWait {
           runCustomTest();
         }
       };
-      [customInput, customExpected].forEach(field => {
+      [...inputFields, customExpected].forEach(field => {
         field.addEventListener('input', saveDraft);
         field.addEventListener('keydown', handleKeydown);
       });
       customRunBtn.addEventListener('click', runCustomTest);
       customClearBtn.addEventListener('click', () => {
         if (this.isRunning) return;
-        customInput.value = '';
+        inputFields.forEach((field) => { field.value = ''; });
         customExpected.value = '';
         this.customTestDrafts.delete(slug);
         this.customTestCases.delete(slug);
         this.customTestEditorState.delete(slug);
         clearError();
-        customInput.focus();
+        inputFields[0]?.focus();
       });
     }
     

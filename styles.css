@@ -242,7 +242,9 @@
 .zerowait-custom-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .zerowait-custom-label { font-size: 11px; font-weight: 500; color: var(--zw-text); }
 .zerowait-custom-label span { color: var(--zw-muted); font-weight: 400; }
-.zerowait-results .zerowait-custom-input, .zerowait-results .zerowait-custom-expected { width: 100%; min-height: 72px; resize: vertical; background: var(--zw-surface); }
+.zerowait-results .zerowait-custom-input, .zerowait-results .zerowait-custom-expected { width: 100%; resize: vertical; background: var(--zw-surface); }
+.zerowait-results .zerowait-custom-input { min-height: 44px; }
+.zerowait-results .zerowait-custom-expected { min-height: 64px; }
 .zerowait-custom-input:focus, .zerowait-custom-expected:focus { outline: 2px solid var(--zw-focus); outline-offset: 1px; }
 .zerowait-custom-input::placeholder, .zerowait-custom-expected::placeholder { color: var(--zw-muted); opacity: .8; }
 .zerowait-custom-actions { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }

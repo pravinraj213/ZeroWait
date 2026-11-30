@@ -42,11 +42,7 @@ for (const [slug, code] of Object.entries(solutions)) {
     console.log(`${slug}: ${graded.map((r) => r.status).join(', ')}`);
     for (const r of graded) if (r.status !== 'passed') console.log('   ', JSON.stringify({ input: r.input, expected: r.expected, actual: r.actual, error: r.error }));
     if (graded.some((r) => r.stdout)) console.log('    stdout:', JSON.stringify(graded[0].stdout));
-    // Known judge mismatch: Group Anagrams allows order changes inside each group,
-    // while our general any-order comparator deliberately preserves nested order.
-    const expectedStatuses = cases.map((_, index) => slug === 'group-anagrams' && index === 0 ? 'failed' : 'passed');
-    assert.deepEqual(graded.map((r) => r.status), expectedStatuses, `${slug}: unexpected verdict`);
-    if (slug === 'group-anagrams') console.log('    Known limitation verified: nested anagram ordering produces a false failure.');
+    assert.deepEqual(graded.map((r) => r.status), cases.map(() => 'passed'), `${slug}: unexpected verdict`);
   } catch (e) {
     console.error(`${slug}: ${e.stack}`);
     process.exitCode = 1;
@@ -62,6 +58,12 @@ assert.deepEqual(z.testCasesFromPage().map((t) => [t.spec.rawInput, t.expected.v
   [[[3, 3], 6], [0, 1]]
 ]);
 
+// Group Anagrams permits order changes within groups, but still checks membership.
+assert.equal(z.matches([['b', 'a'], ['c']], [['c'], ['a', 'b']], true, 'anagram-groups'), true);
+assert.equal(z.matches([['b', 'a'], ['d']], [['c'], ['a', 'b']], true, 'anagram-groups'), false);
+const noisy = JSON.parse(runCase('class Solution:\n    def solve(self):\n        print("x" * 30000)\n        return 1', JSON.stringify({ method: 'solve', args: [] })));
+assert.equal(noisy.stdout.length, 20000 + '\n... (output truncated)'.length);
+assert.match(noisy.stdout, /output truncated/);
 // Outer order may vary, but nested order and returned counts matter.
 assert.equal(z.matches([[3, 4], [1, 2]], [[1, 2], [3, 4]], true), true);
 assert.equal(z.matches([[2, 1]], [[1, 2]], true), false);

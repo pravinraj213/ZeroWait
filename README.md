@@ -8,21 +8,9 @@ Version **0.3.0** · Manifest V3 · Python 3 via Pyodide 0.26.4 · [MIT license]
 
 This is an experimental local checker. Passing its examples does not mean a solution passes LeetCode's hidden tests. Use LeetCode **Run** and **Submit** for official validation. Live browser integration still needs verification; see [known issues](ISSUES.md).
 
-## What problem does it solve?
+## Why ZeroWait?
 
-Small edits often lead to repeated runs of the same examples. A remote run adds network latency and can involve waiting for judge capacity, even when the input is tiny. That wait interrupts debugging and learning.
-
-ZeroWait moves these repeated example checks onto your device. Once its Python runtime is ready, you can test an edit, inspect output or an exception, and try again without another judge execution request. It requires no application backend or account of its own.
-
-## Who benefits?
-
-| Person or group | Benefit | Trade-off |
-| --- | --- | --- |
-| Learners and students | Try changes quickly and inspect printed output, errors, and input/output differences while learning an algorithm. | A few passing examples cannot establish correctness. |
-| Interview candidates and regular problem solvers | Check examples and a chosen edge case within the existing editor. | Python only; special judge behavior may differ. |
-| Teachers and mentors | Use small custom inputs to demonstrate how a solution behaves. | Results are for discussion and debugging, not grading. |
-| Platform operators | Each local check used in place of a remote Run can avoid that judge workload. | This is a potential benefit, not a measured saving or a LeetCode partnership; metadata requests still occur. |
-| Contributors | Explore extensions, Python/WebAssembly execution, input conversion, and test comparison in a small project. | LeetCode UI and metadata changes require maintenance. |
+Repeated remote runs can interrupt the edit–test loop. ZeroWait runs examples on your device so you can inspect output, exceptions, and a custom case without waiting for another judge execution. It has no application backend or separate account.
 
 ## Features
 
@@ -35,7 +23,7 @@ ZeroWait moves these repeated example checks onto your device. Once its Python r
 - **Alt+Enter** shortcut and dark-mode styling.
 - A run timeout that terminates and restarts the worker when execution hangs.
 
-Support varies by problem format. Comparison uses an absolute numeric tolerance of `1e-5` and can ignore outer collection order when the description indicates it; it is not LeetCode's complete checker.
+Support varies by problem format. Comparison uses an absolute numeric tolerance of `1e-5` and can ignore outer collection order when the description indicates it. Group Anagrams also supports unordered groups and elements. This is not LeetCode's complete checker.
 
 ## Install
 
@@ -100,7 +88,7 @@ Problem metadata / examples ── content.js
 3. `pyodide-worker.js` loads the pinned Pyodide runtime from jsDelivr and the bundled `harness.py`. The worker remains available for later runs on that page until restarted or the page closes.
 4. The harness creates a fresh solution namespace per case, converts supported JSON inputs to Python objects, executes the solution, captures stdout/stderr and exceptions, and serializes the result.
 5. The content script compares outputs and displays local verdicts. A case without a known expected value is marked for review rather than passed.
-6. The timeout applies to the **whole run**: `3000 + 2000 × number_of_cases` milliseconds. A hang terminates the worker and requires runtime initialization again.
+6. Each case has a 5-second execution budget. A timeout terminates the worker and requires runtime initialization again; completed results from that run are not retained.
 
 ## Privacy, permissions, and network access
 
@@ -121,8 +109,8 @@ This is not a fully offline tool: loading LeetCode and obtaining uncached runtim
 | Unsupported interfaces | Graph/N-ary `Node`, `NestedInteger`, and interactive helpers such as `guess` or `isBadVersion` are not implemented. |
 | Approximate judge behavior | Multiple valid answers, nested unordered outputs, special validators, and inferred mutation conventions can produce false failures or misleading passes. |
 | UI and metadata dependencies | Editor/toolbar changes, unavailable metadata, or unusual example formatting can break extraction or input conversion. |
-| Cold start and resource use | Runtime loading costs time and bandwidth; execution uses your CPU and memory. Large inputs or excessive printing can exhaust resources. There is no explicit memory cap. |
-| Coarse timeout | One shared time budget applies to a run; local timing is not comparable to judge runtime. |
+| Cold start and resource use | Runtime loading costs time and bandwidth; execution uses your CPU and memory. Large inputs can exhaust resources. Captured output is bounded, but there is no general memory cap. |
+| Coarse timeout | Each case has a fixed time budget; local timing is not comparable to judge runtime. |
 | Live integration not yet verified | Fixtures do not prove installation, CDN loading, editor access, toolbar rerenders, and browser policies work on current LeetCode pages. |
 
 There are no reproducible comparative benchmarks in this repository. Faster feedback is the goal; fixed latency, bandwidth savings, and platform cost reductions are not guaranteed. Displayed timing measures the harness's solution call, not total runtime loading or UI latency.
@@ -139,7 +127,7 @@ npm ci
 npm test
 ```
 
-The suite explicitly checks the known Group Anagrams nested-order false failure as a limitation; it does not claim that case passes. It runs bundled problem fixtures through the real parser, Pyodide harness, and grader, and checks custom-input behavior in jsdom. It does not launch a real extension or replace manual integration testing. CI runs the same suite.
+The suite checks Group Anagrams with order-independent groups and preserves nested order for general comparisons. It runs bundled problem fixtures through the real parser, Pyodide harness, and grader, and checks custom-input behavior in jsdom. It does not launch a real extension or replace manual integration testing. CI runs the same suite.
 
 After editing, reload the extension and LeetCode tab. Before a release, manually check Chrome and Edge with primitive/list, linked-list, tree, design, and mutation problems. Also check custom inputs, syntax/runtime errors, timeouts, navigation, toolbar rerenders, and dark mode.
 
@@ -153,6 +141,7 @@ After editing, reload the extension and LeetCode tab. Before a release, manually
 | `pyodide-worker.js` / `harness.py` | Python runtime loading and execution |
 | `dev/` | Checks, bundled fixtures, and optional coverage-survey tools |
 | `ISSUES.md` | Current limitations and release checks |
+| `DEBUGGER_DESIGN.md` | Exploratory debugger proposal; not implemented |
 | `SRS-zerowait.md` | Historical MVP requirements; current behavior is documented here |
 
 ## Contribute and license

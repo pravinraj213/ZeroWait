@@ -8,6 +8,7 @@
 
 const FLOAT_TOLERANCE = 1e-5;
 const BRIDGE_TIMEOUT_MS = 1000;
+const CASE_TIMEOUT_MS = 5000;
 const ANY_ORDER_PATTERN = /in any order|order of the elements may be changed/i;
 
 class ZeroWait {
@@ -94,6 +95,8 @@ class ZeroWait {
 
       case 'progress':
         if (data.runId !== this.runId) return;
+        if (this.runTimeoutId !== null) clearTimeout(this.runTimeoutId);
+        this.runTimeoutId = setTimeout(() => this.handleRunTimeout(CASE_TIMEOUT_MS, data.currentCase), CASE_TIMEOUT_MS);
         this.updateRunProgress(data);
         break;
 
@@ -129,13 +132,13 @@ class ZeroWait {
     this.updateButtonState();
   }
 
-  handleRunTimeout(timeout) {
+  handleRunTimeout(timeout, caseNumber = null) {
     if (!this.isRunning) return;
     console.warn('[ZeroWait] Terminating unresponsive worker');
     this.runId++;
     this.finishRun();
     this.displayError(
-      `Time Limit Exceeded: execution took longer than ${timeout / 1000}s ` +
+      `Time Limit Exceeded: ${caseNumber ? `case ${caseNumber}` : "execution"} took longer than ${timeout / 1000}s ` +
       '(possible infinite loop). The Python runtime is restarting.'
     );
     this.restartWorker();
@@ -581,6 +584,7 @@ class ZeroWait {
         display,
         expected: this.parseExpected(outputs[index]),
         anyOrder,
+        comparison: meta.name === "groupAnagrams" ? "anagram-groups" : null,
         spec: {
           mode: 'function',
           method: meta.name,
@@ -735,7 +739,7 @@ class ZeroWait {
       if (!userCode.trim()) throw new Error('The editor is empty.');
 
       this.pendingTestCases = testCases;
-      const timeout = 3000 + 2000 * testCases.length;
+      const timeout = CASE_TIMEOUT_MS;
       this.runTimeoutId = setTimeout(() => this.handleRunTimeout(timeout), timeout);
       this.worker.postMessage({
         type: 'run',
@@ -760,13 +764,23 @@ class ZeroWait {
       if (result.error) status = 'failed';
       else if (!expected.known) status = 'unknown';
       else status = (expected.returnCount === undefined || result.returnCount === expected.returnCount) &&
-        this.matches(result.actual, expected.value, testCase.anyOrder) ? 'passed' : 'failed';
+        this.matches(result.actual, expected.value, testCase.anyOrder, testCase.comparison) ? 'passed' : 'failed';
       return { ...result, status };
     });
   }
 
-  matches(actual, expected, anyOrder) {
+  matches(actual, expected, anyOrder, comparison = null) {
     if (this.deepEqual(actual, expected)) return true;
+    if (comparison === 'anagram-groups') {
+      if (!Array.isArray(actual) || !Array.isArray(expected) || actual.length !== expected.length) return false;
+      const remaining = expected.slice();
+      for (const group of actual) {
+        const index = remaining.findIndex(candidate => this.unorderedEqual(group, candidate));
+        if (index < 0) return false;
+        remaining.splice(index, 1);
+      }
+      return true;
+    }
     if (!anyOrder || !Array.isArray(actual) || !Array.isArray(expected)) return false;
     return this.unorderedEqual(actual, expected);
   }

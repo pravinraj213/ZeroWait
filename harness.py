@@ -301,9 +301,23 @@ def _run_design(ns, spec):
     return out, elapsed
 
 
+class _BoundedOutput(io.StringIO):
+    """Keep captured user output bounded while preserving write() semantics."""
+    def __init__(self):
+        super().__init__()
+        self.truncated = False
+
+    def write(self, text):
+        remaining = max(0, _MAX_STDOUT - self.tell())
+        if len(text) > remaining:
+            self.truncated = True
+        super().write(text[:remaining])
+        return len(text)
+
+
 def zw_run(user_code, spec_json):
     spec = json.loads(spec_json)
-    stdout = io.StringIO()
+    stdout = _BoundedOutput()
     old_stdout, old_stderr = sys.stdout, sys.stderr
     response = {"actual": None, "stdout": "", "error": None, "timeMs": 0}
     try:
@@ -329,7 +343,7 @@ def zw_run(user_code, spec_json):
     finally:
         sys.stdout, sys.stderr = old_stdout, old_stderr
     text = stdout.getvalue()
-    if len(text) > _MAX_STDOUT:
-        text = text[:_MAX_STDOUT] + "\n... (output truncated)"
+    if stdout.truncated:
+        text += "\n... (output truncated)"
     response["stdout"] = text
     return json.dumps(response)

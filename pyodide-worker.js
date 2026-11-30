@@ -69,6 +69,20 @@ self.addEventListener('message', async (event) => {
     case 'init':
       await loadRuntime(payload.harness);
       break;
+    case 'replay': {
+      const { runId, source, spec } = payload;
+      const replay = pyodide.globals.get('zw_replay');
+      try {
+        const emit = step => self.postMessage({ type: 'step', runId, step: JSON.parse(step) });
+        const summary = JSON.parse(replay(source, JSON.stringify(spec), emit));
+        self.postMessage({ type: 'replay-end', runId, ...summary });
+      } catch (error) {
+        self.postMessage({ type: 'replay-end', runId, error: String(error) });
+      } finally {
+        replay.destroy();
+      }
+      break;
+    }
     case 'run':
       if (!runCase) {
         self.postMessage({ type: 'error', runId: payload.runId, error: 'Python runtime is not loaded yet.' });

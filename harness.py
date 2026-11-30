@@ -347,3 +347,72 @@ def zw_run(user_code, spec_json):
         text += "\n... (output truncated)"
     response["stdout"] = text
     return json.dumps(response)
+
+
+def _preview(value, depth=0, ancestors=()):
+    """Preview builtins without invoking user-defined formatting or iteration."""
+    from itertools import islice
+    kind = type(value)
+    if value is None or kind is bool or kind is float:
+        return repr(value)
+    if kind is int:
+        return str(value) if value.bit_length() < 256 else "<large integer>"
+    if kind is str:
+        return repr(value[:64]) + ("…" if len(value) > 64 else "")
+    if not any(kind is t for t in (list, tuple, dict, set, frozenset)):
+        return "<object>"
+    if id(value) in ancestors:
+        return "<cycle>"
+    if depth >= 2:
+        return "…"
+    path = ancestors + (id(value),)
+    def child(item):
+        return _preview(item, depth + 1, path)
+    if kind is dict:
+        parts = [child(k) + ": " + child(v) for k, v in islice(value.items(), 5)]
+    else:
+        parts = [child(item) for item in islice(value, 5)]
+    if len(value) > 5:
+        parts.append("…")
+    left, right = ("[", "]") if kind is list else ("(", ")") if kind is tuple else ("{", "}")
+    return left + ", ".join(parts)[:256] + right
+
+
+def zw_replay(source, spec, emit):
+    from inspect import CO_NEWLOCALS
+    from itertools import islice
+    count = size = 0
+    truncated = False
+
+    def trace(frame, event, arg):
+        nonlocal count, size, truncated
+        if truncated or frame.f_code.co_filename != _FILENAME:
+            return None
+        if not (frame.f_code.co_flags & CO_NEWLOCALS):
+            return None
+        if event in ("line", "return", "exception") and frame.f_code.co_name != "<module>":
+            values = {k[:80]: _preview(v) for k, v in islice(frame.f_locals.items(), 12)
+                      if not k.startswith("__")}
+            step = json.dumps(dict(line=frame.f_lineno, function=frame.f_code.co_name[:100],
+                                   event=event, values=values))
+            if count >= 500 or size + len(step) > 262144:
+                truncated = True
+                sys.settrace(None)
+                return None
+            emit(step)
+            count += 1
+            size += len(step)
+        return trace
+
+    previous = sys.gettrace()
+    try:
+        sys.settrace(trace)
+        result = json.loads(zw_run(source, spec))
+    finally:
+        sys.settrace(previous)
+    summary = {"error": result["error"], "truncated": truncated}
+    if not result["error"]:
+        summary["actual"] = result["actual"]
+        if "returnCount" in result:
+            summary["returnCount"] = result["returnCount"]
+    return json.dumps(summary)

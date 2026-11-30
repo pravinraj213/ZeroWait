@@ -87,6 +87,14 @@ class ZeroWait {
         this.failRuntime(data.error);
         break;
 
+      case 'step':
+        if (this.replay && data.runId === this.runId) this.replay.steps.push(data.step);
+        break;
+
+      case 'replay-end':
+        if (this.replay && data.runId === this.runId) this.endReplay(data);
+        break;
+
       case 'results':
         if (data.runId !== this.runId) return;
         this.finishRun();
@@ -266,6 +274,7 @@ class ZeroWait {
 
     // Use capture phase to intercept Alt+Enter before Monaco editor gets it
     window.addEventListener('keydown', (event) => {
+      if (this.resultsPanel.querySelector('dialog[open]')) return;
       if (event.altKey && event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
         event.preventDefault();
         event.stopPropagation();
@@ -738,6 +747,7 @@ class ZeroWait {
       if (runId !== this.runId) return;
       if (!userCode.trim()) throw new Error('The editor is empty.');
 
+      this.recordedSource = userCode;
       this.pendingTestCases = testCases;
       const timeout = CASE_TIMEOUT_MS;
       this.runTimeoutId = setTimeout(() => this.handleRunTimeout(timeout), timeout);
@@ -941,7 +951,7 @@ class ZeroWait {
       const statusLabel = { passed: 'Passed', failed: 'Failed', unknown: 'Review' }[result.status];
       html += `
         <div class="zerowait-test-case ${result.status} ${expanded ? '' : 'collapsed'} ${isCustom ? 'zerowait-custom-case' : ''}">
-          <button type="button" class="zerowait-test-header" aria-expanded="${expanded}">
+          <div class="zw-case-toolbar"><button type="button" class="zerowait-test-header" aria-expanded="${expanded}">
             ${icons[result.status]}
             <span>${caseLabel}</span>
             <span class="zerowait-case-status">${statusLabel}</span>
@@ -949,7 +959,8 @@ class ZeroWait {
             <svg class="zerowait-expand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="6 9 12 15 18 9"></polyline>
             </svg>
-          </button>${deleteBtn}
+          </button><button type="button" class="zw-secondary-action" data-replay="${index}" aria-haspopup="dialog" aria-label="Replay ${isCustom ? 'custom case' : 'case ' + (index + 1)}">
+            <svg aria-hidden="true" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6a5.2 5.2 0 1 1 .3 4M3 2.5V6h3.5"/></svg>Replay</button>${deleteBtn}</div>
           <div class="zerowait-test-body">${body}</div>
         </div>
       `;
@@ -986,6 +997,161 @@ class ZeroWait {
       </div>
 </div>`;
     this.showPanel(html, results);
+    this.resultsPanel?.querySelectorAll('[data-replay]').forEach(button => {
+      button.onclick = () => this.startReplay(Number(button.dataset.replay), button);
+    });
+  }
+
+  startReplay(index, trigger) {
+    if (this.isRunning || this.runtimeState !== 'ready') return;
+    const runId = ++this.runId;
+    this.isRunning = true;
+    this.updateButtonState();
+    const dialog = document.createElement('dialog');
+    dialog.className = 'zerowait-replay-dialog';
+    const caseName = this.pendingTestCases[index].isCustom ? 'Custom case' : `Case ${index + 1}`;
+    dialog.setAttribute('aria-label', `Execution replay · ${caseName}`);
+    dialog.innerHTML = `<div class="zw-replay-sheet"><div class="zw-replay-bar"><div><strong class="zerowait-brand">Execution replay</strong> <span></span></div>
+      <button type="button" class="zw-secondary-action" autofocus>Back to results</button></div><div class="zw-replay-main"></div></div>`;
+    dialog.querySelector('span').textContent = caseName;
+    dialog.querySelector('button').onclick = () => dialog.close();
+    let pressedOutside = false;
+    dialog.onpointerdown = event => {
+      pressedOutside = event.target === dialog && event.button === 0;
+    };
+    dialog.onclick = event => {
+      if (pressedOutside && event.target === dialog) dialog.close();
+      pressedOutside = false;
+    };
+    dialog.onkeydown = event => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      dialog.close();
+    };
+    dialog.onclose = () => {
+      if (this.replay?.panel === panel) {
+        this.replay = null;
+        this.finishRun();
+        this.restartWorker();
+      }
+      dialog.remove();
+      trigger.focus();
+    };
+    const panel = dialog.querySelector('.zw-replay-main');
+    this.resultsPanel.append(dialog);
+    dialog.showModal();
+    this.replay = { panel, expected: this.pendingTestCases[index].expected, steps: [], lines: this.recordedSource.split('\n') };
+    panel.textContent = 'Recording this case…';
+    this.runTimeoutId = setTimeout(() => {
+      this.endReplay({ error: 'Time limit reached. Showing the recorded portion.' });
+      this.restartWorker();
+    }, CASE_TIMEOUT_MS);
+    this.worker.postMessage({ type: 'replay', payload: {
+      runId, source: this.recordedSource, spec: this.pendingTestCases[index].spec
+    } });
+  }
+
+  endReplay({ error, truncated, actual, returnCount }) {
+    const { panel, steps, lines, expected } = this.replay;
+    this.replay = null;
+    this.finishRun();
+    panel.replaceChildren();
+    const status = document.createElement('p');
+    status.textContent = [error, truncated && 'Trace limit reached. Showing the recorded portion.',
+      !steps.length && 'No solution steps recorded.'].filter(Boolean).join(' ');
+    if (status.textContent) panel.append(status);
+    const outputs = document.createElement('div');
+    outputs.className = 'zw-replay-outputs';
+    const addOutput = (label, text, count) => {
+      const field = document.createElement('div');
+      const heading = document.createElement('strong');
+      const value = document.createElement('pre');
+      heading.textContent = label;
+      value.className = 'zerowait-value';
+      value.textContent = count === undefined ? text : `Count: ${count}\n${text}`;
+      field.append(heading, value);
+      outputs.append(field);
+    };
+    addOutput('Expected output', expected?.known ? JSON.stringify(expected.value) :
+      expected?.raw || 'No expected value provided.', expected?.returnCount);
+    addOutput('Final replay output', actual === undefined ? 'No result returned.' :
+      JSON.stringify(actual), returnCount);
+    panel.append(outputs);
+    if (!steps.length) return;
+    const view = document.createElement('section');
+    view.className = 'zerowait-debug';
+    view.setAttribute('aria-label', 'Execution replay');
+    view.innerHTML = `
+      <header><strong>Playback</strong><output></output></header>
+      <div class="zerowait-replay-controls">
+        <button type="button" class="zw-secondary-action" title="Previous step (←)" aria-keyshortcuts="ArrowLeft">Previous</button>
+        <input type="range" min="1" aria-label="Replay step">
+        <button type="button" class="zw-secondary-action" title="Next step (→)" aria-keyshortcuts="ArrowRight">Next</button>
+      </div>
+      <div class="zw-replay-columns"><section><div class="zerowait-debug-location"></div>
+      <div class="zerowait-debug-source"></div>
+      </section><aside><table class="zw-replay-vars"><caption>Local variables</caption><thead><tr><th scope="col">Name</th><th scope="col">Value</th></tr></thead><tbody></tbody></table></aside></div>`;
+    panel.append(view);
+    const [previous, next] = view.querySelectorAll('button');
+    const slider = view.querySelector('input');
+    slider.max = steps.length;
+    slider.disabled = steps.length === 1;
+    const source = view.querySelector('.zerowait-debug-source');
+    const variables = view.querySelector('tbody');
+    lines.forEach((line, index) => {
+      const row = document.createElement('div');
+      const number = document.createElement('span');
+      number.textContent = index + 1;
+      const code = document.createElement('code');
+      code.textContent = line;
+      row.append(number, code);
+      source.append(row);
+    });
+    let cursor = 0;
+    const render = () => {
+      const step = steps[cursor];
+      const position = `Step ${cursor + 1}/${steps.length}`;
+      view.querySelector('output').textContent = position;
+      slider.value = cursor + 1;
+      slider.setAttribute('aria-valuetext', position);
+      const event = step.event === 'line' ? 'Before line' : step.event === 'return' ? 'Return at line' : 'Exception at line';
+      view.querySelector('.zerowait-debug-location').textContent = `${step.function} · ${event} ${step.line}`;
+      source.querySelector('.current')?.classList.remove('current');
+      const active = source.children[step.line - 1];
+      active?.classList.add('current');
+      active?.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
+      variables.replaceChildren();
+      for (const [name, value] of Object.entries(step.values)) {
+        if (name === 'self' && value === '<object>') continue;
+        const row = variables.insertRow();
+        const term = row.insertCell();
+        const detail = row.insertCell();
+        term.textContent = name;
+        detail.textContent = value;
+
+      }
+      if (!variables.rows.length) {
+        const empty = variables.insertRow().insertCell();
+        empty.colSpan = 2;
+        empty.textContent = 'No local values to display.';
+      }
+      previous.disabled = cursor === 0;
+      next.disabled = cursor === steps.length - 1;
+    };
+    const dialog = panel.closest('dialog');
+    dialog?.addEventListener('keydown', event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      event.stopPropagation();
+      const button = event.key === 'ArrowLeft' ? previous : next;
+      button.click();
+    });
+    slider.oninput = () => { cursor = Number(slider.value) - 1; render(); };
+    previous.onclick = () => { cursor--; render(); };
+    next.onclick = () => { cursor++; render(); };
+    render();
   }
 
   displayError(errorMessage) {

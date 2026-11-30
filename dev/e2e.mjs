@@ -76,3 +76,49 @@ assert.equal(z.gradeResults([{ actual: null }])[0].status, 'unknown');
 const errorResult = JSON.parse(runCase('class Solution:\n    def solve(self):\n        raise ValueError("example error")', JSON.stringify({ method: 'solve', args: [] })));
 assert.match(errorResult.error, /ValueError: example error/);
 console.log('Fallback, comparison, count, unknown-output, and Python error checks passed.');
+
+const replay = py.globals.get('zw_replay');
+const steps = [];
+const record = source => JSON.parse(replay(source, JSON.stringify({method: 'solve', args: []}),
+  step => steps.push(JSON.parse(step))));
+const replayResult = record('class Solution:\n    def solve(self):\n        a = []\n        a.append(a)\n        raise ValueError("oops")');
+assert.equal(steps[0].function, 'solve');
+assert.equal(steps[0].line, 3);
+assert.match(replayResult.error, /oops/);
+assert.ok(steps.some(s => s.values.a === '[]'));
+assert.ok(steps.some(s => s.event === 'exception' && s.values.a === '[<cycle>]'));
+steps.length = 0;
+assert.equal(record('class Solution:\n    def solve(self):\n        for i in range(2000):\n            pass').truncated, true);
+assert.equal(steps.length, 500);
+assert.equal(record('class Solution:\n    def solve(self):\n        return False').actual, false);
+assert.equal(Object.hasOwn(replayResult, 'actual'), false);
+replay.destroy();
+
+const panel = document.createElement('div');
+const dialog = document.createElement('dialog');
+dialog.append(panel);
+z.replay = {panel, steps: steps.slice(0, 2), lines: [], expected: {known: true, value: null}};
+z.endReplay({truncated: true, actual: false});
+assert.deepEqual([...panel.querySelectorAll('.zw-replay-outputs pre')].map(el => el.textContent), ['null', 'false']);
+const [prev, next] = panel.querySelectorAll('button');
+assert.match(panel.textContent, /recorded portion/);
+assert.ok(prev.disabled);
+next.click();
+assert.match(panel.textContent, /Step 2\/2/);
+assert.ok(next.disabled);
+prev.click();
+assert.match(panel.textContent, /Step 1\/2/);
+
+const slider = panel.querySelector('input');
+function pressArrow(target, key) {
+  const event = new window.KeyboardEvent('keydown', {key, bubbles: true, cancelable: true});
+  target.dispatchEvent(event);
+  assert.ok(event.defaultPrevented);
+}
+pressArrow(slider, 'ArrowRight');
+assert.equal(slider.value, '2');
+pressArrow(slider, 'ArrowRight');
+assert.equal(slider.value, '2');
+pressArrow(dialog, 'ArrowLeft');
+pressArrow(dialog, 'ArrowLeft');
+assert.equal(slider.value, '1');

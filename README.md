@@ -6,7 +6,7 @@ ZeroWait is a Chrome/Edge extension that runs visible LeetCode examples and a cu
 
 Version **0.3.0** · Manifest V3 · Python 3 via Pyodide 0.26.4 · [MIT license](LICENSE)
 
-This is an experimental local checker. Passing its examples does not mean a solution passes LeetCode's hidden tests. Use LeetCode **Run** and **Submit** for official validation. Live browser integration still needs verification; see [known issues](ISSUES.md).
+This is an experimental local checker. Passing its examples does not mean a solution passes LeetCode's hidden tests. Use LeetCode **Run** and **Submit** for official validation. See [known issues](ISSUES.md) for compatibility limits.
 
 ## Why ZeroWait?
 
@@ -20,6 +20,7 @@ Repeated remote runs can interrupt the edit–test loop. ZeroWait runs examples 
 - Common primitive/array inputs, `ListNode`, `TreeNode`, and metadata-backed design classes with method sequences.
 - In-place results and selected “return k, inspect the first k elements” conventions.
 - Results panel with output differences, captured stdout/stderr, errors, timing, per-case progress, copy controls, and collapsible cases.
+- Full-screen execution replay for individual examples and custom cases, with highlighted source and a local-variable table.
 - **Alt+Enter** shortcut and dark-mode styling.
 - A run timeout that terminates and restarts the worker when execution hangs.
 
@@ -48,6 +49,12 @@ No build step, npm installation, or Python installation is needed to use the ext
 3. Click the added **Test** button or press **Alt+Enter**.
 4. Inspect each case's input, expected output, actual output, printed text, and errors.
 5. Edit and run again. Use LeetCode **Submit** when ready to check hidden cases.
+
+### Replay a case
+
+After running **Test**, choose **Replay** in the case header to open the full-screen debugger. ZeroWait reruns that input using the source captured for the test run. Use **←** and **→**, the **Previous** and **Next** buttons, or the step slider to inspect the highlighted line and its local variables. Click outside the replay box, press **Esc**, or choose **Back to results** to return to the case. The expected output and final replay output stay visible as you step through the recording. Line snapshots show values before the line executes. Run **Test** again to include editor changes.
+
+Replay previews up to 12 local bindings per step. It shortens collections and strings, marks cycles, and displays custom objects as placeholders. Recording stops at 500 steps or 256 KiB of serialized steps. If execution times out, the panel retains steps received before the worker restarted.
 
 ### Add a custom test
 
@@ -111,7 +118,7 @@ This is not a fully offline tool: loading LeetCode and obtaining uncached runtim
 | UI and metadata dependencies | Editor/toolbar changes, unavailable metadata, or unusual example formatting can break extraction or input conversion. |
 | Cold start and resource use | Runtime loading costs time and bandwidth; execution uses your CPU and memory. Large inputs can exhaust resources. Captured output is bounded, but there is no general memory cap. |
 | Coarse timeout | Each case has a fixed time budget; local timing is not comparable to judge runtime. |
-| Live integration not yet verified | Fixtures do not prove installation, CDN loading, editor access, toolbar rerenders, and browser policies work on current LeetCode pages. |
+| Browser coverage | The runner and replay have been manually exercised on LeetCode. The automated suite uses fixtures; browser versions and page changes still require release checks. |
 
 There are no reproducible comparative benchmarks in this repository. Faster feedback is the goal; fixed latency, bandwidth savings, and platform cost reductions are not guaranteed. Displayed timing measures the harness's solution call, not total runtime loading or UI latency.
 
@@ -141,7 +148,8 @@ After editing, reload the extension and LeetCode tab. Before a release, manually
 | `pyodide-worker.js` / `harness.py` | Python runtime loading and execution |
 | `dev/` | Checks, bundled fixtures, and optional coverage-survey tools |
 | `ISSUES.md` | Current limitations and release checks |
-| `DEBUGGER_DESIGN.md` | Exploratory debugger proposal; not implemented |
+| [Design patterns](DESIGN_PATTERNS.md) | Shared theme, controls, and replay layout |
+| `DEBUGGER_DESIGN.md` | Exploratory design for further debugger capabilities |
 | `SRS-zerowait.md` | Historical MVP requirements; current behavior is documented here |
 
 ## Contribute and license

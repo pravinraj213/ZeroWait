@@ -10,6 +10,21 @@ const FLOAT_TOLERANCE = 1e-5;
 const BRIDGE_TIMEOUT_MS = 1000;
 const CASE_TIMEOUT_MS = 5000;
 const ANY_ORDER_PATTERN = /in any order|order of the elements may be changed/i;
+const ZW_MARK = '<svg class="zerowait-mark" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect width="16" height="16" rx="3.5" fill="#111"/><path d="M3.2 4.8h6.2v1.5L5.5 9.2h4V10.8H3.2V9.2L7.2 6.3H3.2Z" fill="#fff"/><rect x="10" y="10.8" width="2.8" height="1" fill="#FF6B4A"/></svg>';
+const ZW_PANEL_ACTIONS = `
+        <div class="zerowait-header-actions">
+          <button type="button" class="zerowait-reset-position" aria-label="Reset panel position" title="Reset position">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 8V4m0 0h4M4 4l5 5"/><path d="M20 16v4m0 0h-4m4 0-5-5"/><path d="M15 9l5-5m0 0v4m0-4h-4"/><path d="M9 15l-5 5m0 0v-4m0 4h4"/>
+            </svg>
+          </button>
+          <button type="button" class="zerowait-minimize" aria-label="Minimize" title="Minimize">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3.5 8h9"/></svg>
+          </button>
+          <button type="button" class="zerowait-close" aria-label="Close" title="Close">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+          </button>
+        </div>`;
 
 class ZeroWait {
   constructor() {
@@ -155,16 +170,8 @@ class ZeroWait {
   showRunProgress() {
     this.showPanel(`
       <div class="zerowait-header zerowait-run-header">
-        <h3><span class="zerowait-mini-summary zerowait-run-mini-summary">Preparing…</span><span class="zerowait-full-title"><span class="zerowait-brand">ZeroWait</span><span class="zerowait-title-divider" aria-hidden="true"></span>Test run</span></h3>
-        <div class="zerowait-header-actions">
-          <button type="button" class="zerowait-reset-position" aria-label="Reset panel position" title="Reset position">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4 8V4m0 0h4M4 4l5 5"/><path d="M20 16v4m0 0h-4m4 0-5-5"/><path d="M15 9l5-5m0 0v4m0-4h-4"/><path d="M9 15l-5 5m0 0v-4m0 4h4"/>
-            </svg>
-          </button>
-          <button class="zerowait-minimize" aria-label="Minimize">−</button>
-          <button class="zerowait-close" aria-label="Close">×</button>
-        </div>
+        <h3><span class="zerowait-mini-summary zerowait-run-mini-summary">Preparing…</span><span class="zerowait-full-title">${ZW_MARK}<span class="zerowait-brand">ZeroWait</span><span class="zerowait-title-divider" aria-hidden="true"></span>Test run</span></h3>
+        ${ZW_PANEL_ACTIONS}
         <div class="zerowait-progress-bar"><div class="zerowait-progress-fill"></div></div>
       </div>
       <div class="zerowait-run-progress" role="status" aria-live="polite">
@@ -293,7 +300,9 @@ class ZeroWait {
       button.disabled = this.isRunning;
     });
     const customRun = this.resultsPanel?.querySelector('.zerowait-custom-run-btn');
-    if (customRun) customRun.textContent = this.isRunning ? 'Running…' : 'Run all tests';
+    const customRunLabel = customRun?.querySelector('.zerowait-custom-run-label');
+    if (customRunLabel) customRunLabel.textContent = this.isRunning ? 'Running…' : 'Run all tests';
+    else if (customRun) customRun.textContent = this.isRunning ? 'Running…' : 'Run all tests';
     const button = this.quickRunButton;
     if (!button) return;
 
@@ -840,12 +849,11 @@ class ZeroWait {
       : results.every((r) => r.status === 'passed') ? 'All tests passed'
         : customResult?.status === 'unknown' ? 'Review custom test output' : 'Review results';
     
-    // Status icon SVG - simple and clean like LeetCode
     const statusIcon = allFailCount > 0
-      ? '<svg viewBox="0 0 16 16" fill="currentColor" style="width:0.875rem;height:0.875rem;display:inline-block;vertical-align:middle;margin-right:0.25rem"><path d="M2.146 2.854a.5.5 0 1 1 .708-.708L8 7.293l5.146-5.147a.5.5 0 0 1 .708.708L8.707 8l5.147 5.146a.5.5 0 0 1-.708.708L8 8.707l-5.146 5.147a.5.5 0 0 1-.708-.708L7.293 8 2.146 2.854z"/></svg>'
+      ? '<svg class="zerowait-summary-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2.146 2.854a.5.5 0 1 1 .708-.708L8 7.293l5.146-5.147a.5.5 0 0 1 .708.708L8.707 8l5.147 5.146a.5.5 0 0 1-.708.708L8 8.707l-5.146 5.147a.5.5 0 0 1-.708-.708L7.293 8 2.146 2.854z"/></svg>'
       : results.length > 0 && results.every((result) => result.status === 'passed')
-      ? '<svg viewBox="0 0 16 16" fill="currentColor" style="width:0.875rem;height:0.875rem;display:inline-block;vertical-align:middle;margin-right:0.25rem"><path d="M13.854 3.646a.5.5 0 0 1 0 .708l-7 7a.5.5 0 0 1-.708 0l-3.5-3.5a.5.5 0 1 1 .708-.708L6.5 10.293l6.646-6.647a.5.5 0 0 1 .708 0z"/></svg>'
-      : '<svg viewBox="0 0 16 16" fill="currentColor" style="width:0.875rem;height:0.875rem;display:inline-block;vertical-align:middle;margin-right:0.25rem"><path d="M8.982 1.566a1.13 1.13 0 0 0-1.96 0L.165 13.233c-.457.778.091 1.767.98 1.767h13.713c.889 0 1.438-.99.98-1.767L8.982 1.566zM8 5c.535 0 .954.462.9.995l-.35 3.507a.552.552 0 0 1-1.1 0L7.1 5.995A.905.905 0 0 1 8 5zm.002 6a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/></svg>';
+      ? '<svg class="zerowait-summary-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M13.854 3.646a.5.5 0 0 1 0 .708l-7 7a.5.5 0 0 1-.708 0l-3.5-3.5a.5.5 0 1 1 .708-.708L6.5 10.293l6.646-6.647a.5.5 0 0 1 .708 0z"/></svg>'
+      : '<svg class="zerowait-summary-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8.982 1.566a1.13 1.13 0 0 0-1.96 0L.165 13.233c-.457.778.091 1.767.98 1.767h13.713c.889 0 1.438-.99.98-1.767L8.982 1.566zM8 5c.535 0 .954.462.9.995l-.35 3.507a.552.552 0 0 1-1.1 0L7.1 5.995A.905.905 0 0 1 8 5zm.002 6a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/></svg>';
     
     const miniSummary = `${statusIcon}${passCount}/${exampleResults.length} examples${customResult ? ` · Custom ${customResult.status}` : ''} · ${this.formatTime(totalTime)}`;
     
@@ -859,16 +867,8 @@ class ZeroWait {
 
     let html = `
       <div class="zerowait-header" data-summary-class="${summaryClass}">
-        <h3><span class="zerowait-mini-summary">${miniSummary}</span><span class="zerowait-full-title"><span class="zerowait-brand">ZeroWait</span><span class="zerowait-title-divider" aria-hidden="true"></span>Test results<span class="zerowait-local-badge">Local check</span></span></h3>
-        <div class="zerowait-header-actions">
-          <button type="button" class="zerowait-reset-position" aria-label="Reset panel position" title="Reset position">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4 8V4m0 0h4M4 4l5 5"/><path d="M20 16v4m0 0h-4m4 0-5-5"/><path d="M15 9l5-5m0 0v4m0-4h-4"/><path d="M9 15l-5 5m0 0v-4m0 4h4"/>
-            </svg>
-          </button>
-          <button class="zerowait-minimize" aria-label="Minimize">−</button>
-          <button class="zerowait-close" aria-label="Close">×</button>
-        </div>
+        <h3><span class="zerowait-mini-summary">${miniSummary}</span><span class="zerowait-full-title">${ZW_MARK}<span class="zerowait-brand">ZeroWait</span><span class="zerowait-title-divider" aria-hidden="true"></span>Test results<span class="zerowait-local-badge">Local check</span></span></h3>
+        ${ZW_PANEL_ACTIONS}
         ${progressBar}
       </div>
       <div class="zerowait-summary ${summaryClass}" role="status">
@@ -986,10 +986,10 @@ class ZeroWait {
           <p id="zerowait-custom-error" class="zerowait-custom-error" role="alert" hidden></p>
           <div class="zerowait-custom-actions">
             <button class="zerowait-custom-run-btn" aria-label="Run all tests including custom test">
-              <svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14" aria-hidden="true">
                 <path d="M8 5v14l11-7z"/>
               </svg>
-              Run all tests
+              <span class="zerowait-custom-run-label">Run all tests</span>
             </button>
             <button class="zerowait-custom-clear-btn" aria-label="Clear custom test">Clear</button>
             <span class="zerowait-custom-shortcut">Ctrl / ⌘ + Enter</span>
@@ -1012,9 +1012,9 @@ class ZeroWait {
     dialog.className = 'zerowait-replay-dialog';
     const caseName = this.pendingTestCases[index].isCustom ? 'Custom case' : `Case ${index + 1}`;
     dialog.setAttribute('aria-label', `Execution replay · ${caseName}`);
-    dialog.innerHTML = `<div class="zw-replay-sheet"><div class="zw-replay-bar"><div class="zw-replay-heading"><h2>Execution replay</h2><span></span></div>
+    dialog.innerHTML = `<div class="zw-replay-sheet"><div class="zw-replay-bar"><div class="zw-replay-heading">${ZW_MARK}<h2><span class="zerowait-brand">ZeroWait</span> Replay</h2><span class="zw-replay-case"></span></div>
       <button type="button" class="zw-secondary-action" autofocus>Back to results</button></div><div class="zw-replay-main"></div></div>`;
-    dialog.querySelector('span').textContent = caseName;
+    dialog.querySelector('.zw-replay-case').textContent = caseName;
     dialog.querySelector('button').onclick = () => dialog.close();
     let pressedOutside = false;
     dialog.onpointerdown = event => {
@@ -1313,16 +1313,8 @@ class ZeroWait {
   displayError(errorMessage) {
     this.showPanel(`
       <div class="zerowait-header" data-summary-class="failure">
-        <h3><span class="zerowait-mini-summary"><svg viewBox="0 0 16 16" fill="currentColor" style="width:0.875rem;height:0.875rem;display:inline-block;vertical-align:middle;margin-right:0.25rem"><path d="M2.146 2.854a.5.5 0 1 1 .708-.708L8 7.293l5.146-5.147a.5.5 0 0 1 .708.708L8.707 8l5.147 5.146a.5.5 0 0 1-.708.708L8 8.707l-5.146 5.147a.5.5 0 0 1-.708-.708L7.293 8 2.146 2.854z"/></svg>Error</span><span class="zerowait-full-title"><span class="zerowait-brand">ZeroWait</span><span class="zerowait-title-divider" aria-hidden="true"></span>Test error</span></h3>
-        <div class="zerowait-header-actions">
-          <button type="button" class="zerowait-reset-position" aria-label="Reset panel position" title="Reset position">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4 8V4m0 0h4M4 4l5 5"/><path d="M20 16v4m0 0h-4m4 0-5-5"/><path d="M15 9l5-5m0 0v4m0-4h-4"/><path d="M9 15l-5 5m0 0v-4m0 4h4"/>
-            </svg>
-          </button>
-          <button class="zerowait-minimize" aria-label="Minimize">−</button>
-          <button class="zerowait-close" aria-label="Close">×</button>
-        </div>
+        <h3><span class="zerowait-mini-summary"><svg class="zerowait-summary-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2.146 2.854a.5.5 0 1 1 .708-.708L8 7.293l5.146-5.147a.5.5 0 0 1 .708.708L8.707 8l5.147 5.146a.5.5 0 0 1-.708.708L8 8.707l-5.146 5.147a.5.5 0 0 1-.708-.708L7.293 8 2.146 2.854z"/></svg>Error</span><span class="zerowait-full-title">${ZW_MARK}<span class="zerowait-brand">ZeroWait</span><span class="zerowait-title-divider" aria-hidden="true"></span>Test error</span></h3>
+        ${ZW_PANEL_ACTIONS}
       </div>
       <div class="zerowait-error-message" role="alert">${this.escapeHtml(errorMessage)}</div>
     `);
@@ -1537,6 +1529,11 @@ class ZeroWait {
     header?.addEventListener('click', () => {
       if (this.resultsPanel.classList.contains('minimized')) {
         this.resultsPanel.classList.remove('minimized');
+        const minimize = this.resultsPanel.querySelector('.zerowait-minimize');
+        if (minimize) {
+          minimize.setAttribute('aria-label', 'Minimize');
+          minimize.title = 'Minimize';
+        }
       }
     });
     header?.addEventListener('pointerdown', (event) => {

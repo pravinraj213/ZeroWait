@@ -94,7 +94,7 @@ assert.equal(steps.length, 500);
 assert.equal(record('class Solution:\n    def solve(self):\n        return False').actual, false);
 assert.equal(Object.hasOwn(replayResult, 'actual'), false);
 const pointerSteps = [];
-replay('class Solution:\n    def solve(self, s, t):\n        i, j = 0, 0\n        j += 1\n        i += 1\n        return True',
+replay('class Solution:\n    def solve(self, s, t):\n        i, j = 0, 0\n        j += 1\n        i += 1\n        j = -1\n        return True',
   JSON.stringify({method: 'solve', args: ['a', 'ba']}), raw => pointerSteps.push(JSON.parse(raw)));
 const medianSource = [
   'class Solution:',
@@ -112,14 +112,46 @@ assert.equal(medianResult.actual, 2.5);
 assert.equal(medianSteps.map(step => step.printed ?? '').join(''), '3\n');
 assert.equal(medianSteps.find(step => step.printed).line, 6);
 assert.equal(medianSteps.at(-1).returned, '2.5');
+const conditionSource = [
+  'class Flag:',
+  '    def __bool__(self):',
+  '        self.calls += 1',
+  '        return True',
+  'class Solution:',
+  '    def solve(self, values):',
+  '        flag = Flag()',
+  '        flag.calls, i = 0, 0',
+  '        while i < len(values) and (flag and values[i] > 0):',
+  '            i += 1',
+  '        return i + flag.calls',
+];
+const conditionSteps = [];
+const conditionResult = JSON.parse(replay(conditionSource.join('\n'),
+  JSON.stringify({method: 'solve', args: [[3]]}), raw => conditionSteps.push(JSON.parse(raw))));
+assert.equal(conditionResult.error, null);
+assert.equal(conditionResult.actual, 2); // The custom truth test ran exactly once.
+const evaluations = new Map(conditionSteps.filter(step => step.evaluated)
+  .map(({evaluated}) => [evaluated.step, evaluated.entries]));
+const loopSteps = conditionSteps.flatMap((step, index) => step.line === 9 ? [index] : []);
+assert.equal(evaluations.get(loopSteps[0]).at(-1).value, 'True');
+assert.ok(evaluations.get(loopSteps[0]).some(entry => entry.expression === 'values[i]' && entry.value === '3'));
+assert.equal(evaluations.get(loopSteps[1]).at(-1).value, 'False');
+assert.ok(evaluations.get(loopSteps[1]).every(entry => entry.expression !== 'values[i]'));
+assert.equal(evaluations.get(conditionSteps.findIndex(step => step.line === 11)).at(-1).value, '2');
+const constantSource = 'class Solution:\n    def solve(self):\n        a = ("a" + "b") * 3\n        b = "ababab"\n        return a is b';
+const constantSpec = JSON.stringify({method: 'solve', args: []});
+assert.equal(JSON.parse(replay(constantSource, constantSpec, () => {})).actual,
+  JSON.parse(runCase(constantSource, constantSpec)).actual);
 replay.destroy();
 
 const panel = document.createElement('div');
 const dialog = document.createElement('dialog');
 dialog.append(panel);
-z.replay = {panel, steps: steps.slice(0, 2), lines: [], expected: {known: true, value: null}};
+document.body.append(dialog);
+z.replay = {panel, steps: steps.slice(0, 2), lines: [], testCase: {expected: {known: true, value: null}}};
 z.endReplay({truncated: true, actual: false});
 assert.deepEqual([...panel.querySelectorAll('.zw-replay-outputs pre')].map(el => el.textContent), ['null', 'false']);
+assert.equal(panel.querySelector('.zw-replay-verdict').textContent, 'Failed');
 const [prev, next] = panel.querySelectorAll('button');
 assert.match(panel.textContent, /recorded portion/);
 assert.ok(prev.disabled);
@@ -146,22 +178,38 @@ assert.equal(slider.value, '1');
 z.replay = {panel, steps: pointerSteps, lines: []};
 z.endReplay({actual: true});
 const walk = panel.querySelector('.zw-walkthrough');
-walk.open = true;
-walk.ontoggle();
+const pointerToggle = walk.querySelector('input');
+const pointerBody = walk.querySelector('#zw-pointer-body');
 const timeline = panel.querySelector('input[type=range]');
+const pointerLanes = walk.querySelectorAll('.zw-pointer-cells');
+assert.equal(pointerToggle.checked, false);
+assert.ok(pointerBody.hidden);
 timeline.value = pointerSteps.findIndex(step => step.line === 4) + 1;
 timeline.oninput();
-const pointerLanes = walk.querySelectorAll('.zw-pointer-cells');
+assert.equal(walk.querySelector('.active'), null);
+pointerToggle.click();
+assert.equal(pointerBody.hidden, false);
 const nextStep = panel.querySelector('.zerowait-replay-controls button:last-child');
 assert.equal(pointerLanes[1].querySelector('.active').dataset.position, '0');
 nextStep.click();
 assert.equal(pointerLanes[1].querySelector('.active').dataset.position, '1');
 nextStep.click();
 assert.ok(pointerLanes[0].querySelector('.active').classList.contains('zw-pointer-end'));
-assert.equal(walk.querySelectorAll('button').length, 0);
+const [firstSequence] = walk.querySelectorAll('select');
+firstSequence.value = 't';
+firstSequence.dispatchEvent(new window.Event('change'));
+assert.equal(pointerLanes[0].querySelector('.active').dataset.position, '1');
+pointerToggle.click();
+assert.ok(pointerBody.hidden);
+nextStep.click();
+pointerToggle.click();
+assert.equal(firstSequence.value, 't');
+assert.equal(pointerLanes[1].querySelector('.active').dataset.position, '1');
+assert.equal(pointerLanes[1].parentElement.querySelector('small').textContent, 'j = -1');
 
-z.replay = {panel, steps: medianSteps, lines: medianSource, expected: {known: true, value: 2.5}};
+z.replay = {panel, steps: medianSteps, lines: medianSource, testCase: {expected: {known: true, value: 2.5}}};
 z.endReplay(medianResult);
+assert.equal(panel.querySelector('.zw-walkthrough'), null);
 const medianTimeline = panel.querySelector('input[type=range]');
 const printedPanel = panel.querySelector('.zw-replay-printed');
 assert.ok(printedPanel.hidden);
@@ -173,3 +221,17 @@ medianTimeline.value = 1;
 medianTimeline.oninput();
 assert.ok(printedPanel.hidden);
 assert.ok(panel.querySelector('.zw-replay-return').hidden);
+
+z.replay = {panel, steps: conditionSteps, lines: conditionSource, testCase: {expected: {known: true, value: 2}}};
+z.endReplay(conditionResult);
+const conditionTimeline = panel.querySelector('input[type=range]');
+assert.equal(panel.querySelector('.zw-replay-verdict').textContent, 'Passed');
+conditionTimeline.value = loopSteps[0] + 1;
+conditionTimeline.oninput();
+assert.match(panel.querySelector('.zw-replay-expressions dd[data-condition="met"]').textContent, /True/);
+conditionTimeline.value = conditionSteps.findIndex(step => step.line === 10) + 1;
+conditionTimeline.oninput();
+assert.equal(panel.querySelector('.zw-replay-changed').cells[1].textContent, '0 → 1');
+conditionTimeline.value = loopSteps[1] + 1;
+conditionTimeline.oninput();
+assert.match(panel.querySelector('.zw-replay-expressions dd[data-condition="unmet"]').textContent, /False/);

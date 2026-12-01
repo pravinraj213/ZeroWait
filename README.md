@@ -56,11 +56,11 @@ After running **Test**, choose **Replay** in the case header to open the full-sc
 
 Replay records line, return, and exception events from solution functions. It previews up to 12 local bindings per step, shortens collections and strings, marks cycles, and displays custom objects as placeholders. The trace stores up to 500 steps or 256 KiB of serialized steps. If replay reaches its five-second timeout, the panel shows the steps received so far and restarts the worker.
 
-On a return step, the source line shows the value Python returned, including the result of an inline calculation. Output from `print()` appears under **Printed output** as you step forward and rewind. Python evaluates each expression normally during the replay run. The display uses the resulting return value and captured output.
+**Expressions on this step** shows up to 12 captured expression values and marks conditions as true or false. Short-circuited expressions are skipped. The **Local variables** table highlights changes made by the selected line and shows the previous and new previews when both snapshots were recorded. On a return step, the source line shows the returned value. **Printed output** follows the current step, and **Final replay output** shows whether the case passed when an expected value is available.
 
 ### Follow two pointers
 
-The **Two-pointer walkthrough** opens automatically when the captured locals include a string or list and at least two eligible integer variables across the recording. Use **Choose variables** to select a sequence and an index for each row. Both pointers can use the same sequence. Each row previews the first 24 elements and marks the one-past-the-end position with **End**. Negative indices highlight the corresponding element when it is visible.
+Turn on **Two pointers** in Replay to show the walkthrough. The checkbox starts off for each replay and appears when the recorded locals include a string or list and at least two eligible integer variables. Use **Choose variables** to select a sequence and an index for each row. Both pointers can use the same sequence. Each row previews the first 24 elements and marks the one-past-the-end position with **End**. Negative indices highlight the corresponding element when it is visible.
 
 Use the replay controls to see both pointer positions update with each step. The walkthrough, locals, and outputs sit beside the source on wide screens and below it on narrow screens. Reduced-motion mode shows the highlighted positions without animation.
 

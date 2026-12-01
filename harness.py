@@ -20,6 +20,7 @@ spec fields:
     methodTypes {method: [param types]} (design mode)
 """
 
+import ast
 import io
 import json
 import linecache
@@ -27,6 +28,7 @@ import math
 import sys
 import time
 import traceback
+import warnings
 from collections import deque
 
 _FILENAME = "<solution>"
@@ -319,7 +321,7 @@ def zw_run(user_code, spec_json):
     return _run_case(user_code, spec_json, _BoundedOutput())
 
 
-def _run_case(user_code, spec_json, stdout):
+def _run_case(user_code, spec_json, stdout, prepare=None):
     spec = json.loads(spec_json)
     old_stdout, old_stderr = sys.stdout, sys.stderr
     response = {"actual": None, "stdout": "", "error": None, "timeMs": 0}
@@ -328,7 +330,8 @@ def _run_case(user_code, spec_json, stdout):
         ns = {"__name__": "__main__", "__builtins__": __builtins__}
         exec(_prelude_code, ns)
         sys.stdout = sys.stderr = stdout
-        exec(compile(user_code, _FILENAME, "exec"), ns)
+        code = compile(user_code, _FILENAME, "exec")
+        exec(prepare(code, ns) if prepare else code, ns)
         if spec.get("mode") == "design":
             actual, elapsed = _run_design(ns, spec)
         else:
@@ -381,6 +384,171 @@ def _preview(value, depth=0, ancestors=()):
     return left + ", ".join(parts)[:256] + right
 
 
+class _ReplayExpressions(ast.NodeTransformer):
+    """Capture values from the executing expression, including Python's own truth test."""
+
+    _COMPUTED = (ast.Attribute, ast.Subscript, ast.BinOp, ast.UnaryOp, ast.BoolOp,
+                 ast.Compare, ast.Call, ast.IfExp, ast.NamedExpr, ast.ListComp,
+                 ast.SetComp, ast.DictComp, ast.JoinedStr)
+    _LITERAL_OR_NAME = (ast.Name, ast.Constant, ast.List, ast.Tuple, ast.Dict, ast.Set)
+
+    def __init__(self, source, probe_name):
+        self.probe_name = probe_name
+        self.source = source.encode("utf-8")
+        self.line_starts = [0]
+        for line in source.split("\n"):
+            self.line_starts.append(self.line_starts[-1] + len(line.encode("utf-8")) + 1)
+        self.labels = []
+
+    def _label(self, node):
+        start = self.line_starts[node.lineno - 1] + node.col_offset
+        end = self.line_starts[node.end_lineno - 1] + node.end_col_offset
+        label = self.source[start:min(end, start + 120)].decode("utf-8", "ignore")
+        self.labels.append(label + ("…" if end - start > 120 else ""))
+        return len(self.labels) - 1
+
+    def _probe(self, node, label, value, condition=False):
+        return ast.copy_location(ast.Call(
+            func=ast.Name(id=self.probe_name, ctx=ast.Load()),
+            args=[ast.Constant(label), value, ast.Constant(condition)], keywords=[]
+        ), node)
+
+    @staticmethod
+    def _constant_expression(node):
+        if isinstance(node, ast.Constant):
+            return True
+        if isinstance(node, ast.Tuple):
+            return all(_ReplayExpressions._constant_expression(item) for item in node.elts)
+        if isinstance(node, ast.BinOp):
+            return (_ReplayExpressions._constant_expression(node.left) and
+                    _ReplayExpressions._constant_expression(node.right))
+        if isinstance(node, ast.UnaryOp):
+            return _ReplayExpressions._constant_expression(node.operand)
+        return False
+
+    def visit(self, node):
+        # Keep constant subtrees together so Python can fold them before the probe.
+        result = node if self._constant_expression(node) else super().visit(node)
+        if isinstance(node, self._COMPUTED) and isinstance(getattr(node, "ctx", ast.Load()), ast.Load):
+            return self._probe(node, self._label(node), result)
+        return result
+
+    def _value(self, node):
+        result = self.visit(node)
+        if isinstance(node, self._LITERAL_OR_NAME):
+            return self._probe(node, self._label(node), result)
+        return result
+
+    def _condition(self, node):
+        label = self._label(node)
+        if isinstance(node, ast.BoolOp):
+            node.values = [self._condition(value) for value in node.values]
+            test = node
+        else:
+            test = super().visit(node)
+        return ast.copy_location(ast.IfExp(
+            test=test,
+            body=self._probe(node, label, ast.Constant(True), condition=True),
+            orelse=self._probe(node, label, ast.Constant(False), condition=True),
+        ), node)
+
+    def visit_If(self, node):
+        node.test = self._condition(node.test)
+        node.body = [self.visit(stmt) for stmt in node.body]
+        node.orelse = [self.visit(stmt) for stmt in node.orelse]
+        return node
+
+    visit_While = visit_If
+
+    def visit_IfExp(self, node):
+        node.test = self._condition(node.test)
+        node.body = super().visit(node.body)
+        node.orelse = super().visit(node.orelse)
+        return node
+
+    def visit_Assert(self, node):
+        node.test = self._condition(node.test)
+        if node.msg is not None:
+            node.msg = self._value(node.msg)
+        return node
+
+    def visit_BoolOp(self, node):
+        # Preserve the compiler's short-circuit jumps across nested Boolean expressions.
+        node.values = [self._truth_operand(value) for value in node.values]
+        return node
+
+    def _truth_operand(self, node):
+        if isinstance(node, (ast.BoolOp, ast.Compare, ast.IfExp, ast.UnaryOp)):
+            return super().visit(node)
+        return self._value(node)
+
+    def visit_UnaryOp(self, node):
+        node.operand = self._truth_operand(node.operand) if isinstance(node.op, ast.Not) else self.visit(node.operand)
+        return node
+
+    def visit_Expr(self, node):
+        if not isinstance(node.value, ast.Constant):
+            node.value = self._value(node.value)
+        return node
+
+    def visit_Assign(self, node):
+        node.value = self._value(node.value)
+        node.targets = [self.visit(target) for target in node.targets]
+        return node
+
+    def visit_AnnAssign(self, node):
+        node.target = self.visit(node.target)
+        if node.value is not None:
+            node.value = self._value(node.value)
+        return node
+
+    def visit_AugAssign(self, node):
+        node.target = self.visit(node.target)
+        node.value = self._value(node.value)
+        return node
+
+    def visit_Return(self, node):
+        if node.value is not None:
+            node.value = self._value(node.value)
+        return node
+
+    def visit_For(self, node):
+        node.iter = self._value(node.iter)
+        node.target = self.visit(node.target)
+        node.body = [self.visit(stmt) for stmt in node.body]
+        node.orelse = [self.visit(stmt) for stmt in node.orelse]
+        return node
+
+    visit_AsyncFor = visit_For
+
+    def visit_comprehension(self, node):
+        node.iter = self._value(node.iter)
+        node.target = self.visit(node.target)
+        node.ifs = [self._condition(test) for test in node.ifs]
+        return node
+
+    def visit_match_case(self, node):
+        if node.guard is not None:
+            node.guard = self._condition(node.guard)
+        node.body = [self.visit(stmt) for stmt in node.body]
+        return node
+
+    def visit_FunctionDef(self, node):
+        node.body = [self.visit(stmt) for stmt in node.body]
+        return node
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_Lambda(self, node):
+        node.body = self._value(node.body)
+        return node
+
+    def visit_FormattedValue(self, node):
+        # A format specification must remain a JoinedStr in the AST.
+        node.value = self.visit(node.value)
+        return node
+
+
 def zw_replay(source, spec, emit):
     from dis import opname
     from inspect import CO_NEWLOCALS
@@ -390,7 +558,34 @@ def zw_replay(source, spec, emit):
     output_position = 0
     truncated = False
     frames = {}
+    pending = {}
     serial = 0
+
+    def prepare(original_code, ns):
+        probe_name = "_zerowait_capture"
+        while probe_name in source:
+            probe_name += "_"
+        instrumenter = _ReplayExpressions(source, probe_name)
+        try:
+            tree = instrumenter.visit(ast.parse(source, filename=_FILENAME))
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                code = compile(ast.fix_missing_locations(tree), _FILENAME, "exec")
+        except (SyntaxError, TypeError, ValueError, RecursionError):
+            return original_code
+
+        def capture(label, value, condition):
+            recording = pending.get(sys._getframe(1)) if not truncated else None
+            if recording is not None:
+                entries = recording["entries"]
+                if len(entries) == 12:
+                    entries.pop(0)
+                entries.append(dict(expression=instrumenter.labels[label], value=_preview(value)[:128],
+                                    condition=condition))
+            return value
+
+        ns[probe_name] = capture
+        return code
 
     def trace(frame, event, arg):
         nonlocal count, size, truncated, serial, output_position
@@ -398,15 +593,17 @@ def zw_replay(source, spec, emit):
             return None
         if not (frame.f_code.co_flags & CO_NEWLOCALS):
             return None
-        if event == "call":
+        if event == "call" and frame not in frames:
             serial += 1
-            frames[id(frame)] = serial
+            frames[frame] = serial
         if event in ("line", "return", "exception") and frame.f_code.co_name != "<module>":
-            values = {k[:80]: _preview(v) for k, v in islice(frame.f_locals.items(), 12)
+            locals_now = frame.f_locals
+            snapshot = list(islice(locals_now.items(), 12))
+            values = {k[:80]: _preview(v) for k, v in snapshot
                       if not k.startswith("__")}
             sequences = {}
             indices = {}
-            for name, value in islice(frame.f_locals.items(), 12):
+            for name, value in snapshot:
                 if name not in values:
                     continue
                 if type(value) is int and abs(value) < 2**53:
@@ -415,9 +612,14 @@ def zw_replay(source, spec, emit):
                     sequences[name] = {"length": len(value), "cells": [
                         _preview(item)[:32] for item in value[:24]
                     ]}
-            step = dict(frame=frames.get(id(frame)), sequences=sequences,
+            step = dict(frame=frames.get(frame), sequences=sequences,
                         indices=indices, line=frame.f_lineno, function=frame.f_code.co_name[:100],
                         event=event, values=values)
+            if len(locals_now) > len(snapshot):
+                step["localsTruncated"] = True
+            recording = pending.pop(frame, None)
+            if recording and recording["entries"]:
+                step["evaluated"] = recording
             if event == "return" and opname[frame.f_code.co_code[frame.f_lasti]] in (
                 "RETURN_VALUE", "RETURN_CONST"
             ):
@@ -430,8 +632,10 @@ def zw_replay(source, spec, emit):
                 truncated = True
                 sys.settrace(None)
                 return None
-            if event == "return":
-                frames.pop(id(frame), None)
+            if event == "return" and opname[frame.f_code.co_code[frame.f_lasti]] != "YIELD_VALUE":
+                frames.pop(frame, None)
+            elif event == "line":
+                pending[frame] = dict(step=count, entries=[])
             emit(encoded)
             count += 1
             size += len(encoded)
@@ -440,7 +644,7 @@ def zw_replay(source, spec, emit):
     previous = sys.gettrace()
     try:
         sys.settrace(trace)
-        result = json.loads(_run_case(source, spec, stdout))
+        result = json.loads(_run_case(source, spec, stdout, prepare))
     finally:
         sys.settrace(previous)
     summary = {"error": result["error"], "truncated": truncated}

@@ -87,11 +87,31 @@ assert.equal(steps[0].line, 3);
 assert.match(replayResult.error, /oops/);
 assert.ok(steps.some(s => s.values.a === '[]'));
 assert.ok(steps.some(s => s.event === 'exception' && s.values.a === '[<cycle>]'));
+assert.ok(steps.every(s => !Object.hasOwn(s, 'returned')));
 steps.length = 0;
 assert.equal(record('class Solution:\n    def solve(self):\n        for i in range(2000):\n            pass').truncated, true);
 assert.equal(steps.length, 500);
 assert.equal(record('class Solution:\n    def solve(self):\n        return False').actual, false);
 assert.equal(Object.hasOwn(replayResult, 'actual'), false);
+const pointerSteps = [];
+replay('class Solution:\n    def solve(self, s, t):\n        i, j = 0, 0\n        j += 1\n        i += 1\n        return True',
+  JSON.stringify({method: 'solve', args: ['a', 'ba']}), raw => pointerSteps.push(JSON.parse(raw)));
+const medianSource = [
+  'class Solution:',
+  '    def findMedianSortedArrays(self, nums1, nums2):',
+  '        nums = sorted(nums1 + nums2)',
+  '        n = len(nums)',
+  '        print(nums[n // 2])',
+  '        return (nums[n // 2] + nums[n // 2 - 1]) / 2'
+];
+const medianSteps = [];
+const medianResult = JSON.parse(replay(medianSource.join('\n'),
+  JSON.stringify({method: 'findMedianSortedArrays', args: [[1, 3], [2, 4]]}),
+  raw => medianSteps.push(JSON.parse(raw))));
+assert.equal(medianResult.actual, 2.5);
+assert.equal(medianSteps.map(step => step.printed ?? '').join(''), '3\n');
+assert.equal(medianSteps.find(step => step.printed).line, 6);
+assert.equal(medianSteps.at(-1).returned, '2.5');
 replay.destroy();
 
 const panel = document.createElement('div');
@@ -122,3 +142,34 @@ assert.equal(slider.value, '2');
 pressArrow(dialog, 'ArrowLeft');
 pressArrow(dialog, 'ArrowLeft');
 assert.equal(slider.value, '1');
+
+z.replay = {panel, steps: pointerSteps, lines: []};
+z.endReplay({actual: true});
+const walk = panel.querySelector('.zw-walkthrough');
+walk.open = true;
+walk.ontoggle();
+const timeline = panel.querySelector('input[type=range]');
+timeline.value = pointerSteps.findIndex(step => step.line === 4) + 1;
+timeline.oninput();
+const pointerLanes = walk.querySelectorAll('.zw-pointer-cells');
+const nextStep = panel.querySelector('.zerowait-replay-controls button:last-child');
+assert.equal(pointerLanes[1].querySelector('.active').dataset.position, '0');
+nextStep.click();
+assert.equal(pointerLanes[1].querySelector('.active').dataset.position, '1');
+nextStep.click();
+assert.ok(pointerLanes[0].querySelector('.active').classList.contains('zw-pointer-end'));
+assert.equal(walk.querySelectorAll('button').length, 0);
+
+z.replay = {panel, steps: medianSteps, lines: medianSource, expected: {known: true, value: 2.5}};
+z.endReplay(medianResult);
+const medianTimeline = panel.querySelector('input[type=range]');
+const printedPanel = panel.querySelector('.zw-replay-printed');
+assert.ok(printedPanel.hidden);
+medianTimeline.value = medianSteps.length;
+medianTimeline.oninput();
+assert.equal(panel.querySelector('.current .zw-replay-return').textContent, 'Returned 2.5');
+assert.equal(printedPanel.querySelector('pre').textContent, '3\n');
+medianTimeline.value = 1;
+medianTimeline.oninput();
+assert.ok(printedPanel.hidden);
+assert.ok(panel.querySelector('.zw-replay-return').hidden);

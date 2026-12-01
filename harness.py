@@ -316,8 +316,11 @@ class _BoundedOutput(io.StringIO):
 
 
 def zw_run(user_code, spec_json):
+    return _run_case(user_code, spec_json, _BoundedOutput())
+
+
+def _run_case(user_code, spec_json, stdout):
     spec = json.loads(spec_json)
-    stdout = _BoundedOutput()
     old_stdout, old_stderr = sys.stdout, sys.stderr
     response = {"actual": None, "stdout": "", "error": None, "timeMs": 0}
     try:
@@ -379,35 +382,65 @@ def _preview(value, depth=0, ancestors=()):
 
 
 def zw_replay(source, spec, emit):
+    from dis import opname
     from inspect import CO_NEWLOCALS
     from itertools import islice
     count = size = 0
+    stdout = _BoundedOutput()
+    output_position = 0
     truncated = False
+    frames = {}
+    serial = 0
 
     def trace(frame, event, arg):
-        nonlocal count, size, truncated
+        nonlocal count, size, truncated, serial, output_position
         if truncated or frame.f_code.co_filename != _FILENAME:
             return None
         if not (frame.f_code.co_flags & CO_NEWLOCALS):
             return None
+        if event == "call":
+            serial += 1
+            frames[id(frame)] = serial
         if event in ("line", "return", "exception") and frame.f_code.co_name != "<module>":
             values = {k[:80]: _preview(v) for k, v in islice(frame.f_locals.items(), 12)
                       if not k.startswith("__")}
-            step = json.dumps(dict(line=frame.f_lineno, function=frame.f_code.co_name[:100],
-                                   event=event, values=values))
-            if count >= 500 or size + len(step) > 262144:
+            sequences = {}
+            indices = {}
+            for name, value in islice(frame.f_locals.items(), 12):
+                if name not in values:
+                    continue
+                if type(value) is int and abs(value) < 2**53:
+                    indices[name] = value
+                elif type(value) is str or type(value) is list:
+                    sequences[name] = {"length": len(value), "cells": [
+                        _preview(item)[:32] for item in value[:24]
+                    ]}
+            step = dict(frame=frames.get(id(frame)), sequences=sequences,
+                        indices=indices, line=frame.f_lineno, function=frame.f_code.co_name[:100],
+                        event=event, values=values)
+            if event == "return" and opname[frame.f_code.co_code[frame.f_lasti]] in (
+                "RETURN_VALUE", "RETURN_CONST"
+            ):
+                step["returned"] = _preview(arg)
+            if stdout.tell() > output_position:
+                step["printed"] = stdout.getvalue()[output_position:stdout.tell()]
+                output_position = stdout.tell()
+            encoded = json.dumps(step)
+            if count >= 500 or size + len(encoded) > 262144:
                 truncated = True
                 sys.settrace(None)
                 return None
-            emit(step)
+            if event == "return":
+                frames.pop(id(frame), None)
+            emit(encoded)
             count += 1
-            size += len(step)
+            size += len(encoded)
         return trace
 
     previous = sys.gettrace()
     try:
         sys.settrace(trace)
-        result = json.loads(zw_run(source, spec))
+        result = json.loads(_run_case(source, spec, stdout))
     finally:
         sys.settrace(previous)
     summary = {"error": result["error"], "truncated": truncated}

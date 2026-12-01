@@ -20,7 +20,7 @@ Graph/N-ary `Node`, `NestedInteger`, and interactive APIs such as `isBadVersion`
 
 ### Runtime resources and coarse timeout
 
-The first uncached Pyodide download can be slow or fail. Execution uses local CPU/memory with no explicit memory cap. Each case has a fixed 5-second timeout. Captured output is bounded while it is written; other memory usage remains unrestricted.
+The first uncached Pyodide download can be slow or fail. Execution uses local CPU and memory with no explicit memory cap. Each case has a fixed five-second timeout. Normal runs discard accumulated results on timeout. Replay shows the snapshots already received. Both restart the worker.
 
 ## Addressed findings
 
@@ -41,5 +41,6 @@ The first uncached Pyodide download can be slow or fail. Execution uses local CP
 - [x] Remove unverified performance claims and document actual network/permission behavior.
 - [x] Add pinned dependencies, an npm lockfile, and CI checks.
 - [ ] Verify the unpacked extension on live LeetCode pages in Chrome and Edge.
+- [ ] Verify modal replay, pointer selection and movement, keyboard stepping, focus restoration, and reduced-motion behavior in both browsers.
 - [ ] Resolve or explicitly retain special-validator limitations before claiming judge parity.
 - [ ] Collect reproducible cold/warm latency measurements before making benchmark claims.

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "ZeroWait - LeetCode Local Test Runner",
+  "name": "ZeroWait - Python Tests & Replay for LeetCode",
   "version": "0.3.0",
-  "description": "Run visible LeetCode Python examples locally in a Web Worker. Requires a network connection to load Pyodide when it is not cached.",
+  "description": "Run LeetCode Python 3 examples and custom tests locally. Replay a case to inspect execution line by line.",
   "author": "ZeroWait Contributors",
   "homepage_url": "https://github.com/pravinraj213/ZeroWait",
   "minimum_chrome_version": "111",

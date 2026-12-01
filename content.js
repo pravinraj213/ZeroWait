@@ -392,7 +392,7 @@ class ZeroWait {
     try {
       const csrf = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/)?.[1];
       
-      // Skip GraphQL fetch if we can't find CSRF token to avoid session issues
+      // The metadata query uses LeetCode's existing CSRF token. Fall back to the page when it is absent.
       if (!csrf) {
         console.warn('[ZeroWait] CSRF token not found, skipping metadata fetch (will parse from page)');
         return null;
@@ -400,11 +400,12 @@ class ZeroWait {
 
       const response = await fetch('/graphql/', {
         method: 'POST',
-        credentials: 'same-origin', // Changed from 'include' to be less intrusive
+        credentials: 'same-origin',
+        redirect: 'error',
         headers: {
           'Content-Type': 'application/json',
           'x-csrftoken': csrf,
-          'x-requested-with': 'XMLHttpRequest' // Mark as AJAX request
+          'x-requested-with': 'XMLHttpRequest'
         },
         body: JSON.stringify({
           operationName: 'zerowaitQuestion',
@@ -1011,7 +1012,7 @@ class ZeroWait {
     dialog.className = 'zerowait-replay-dialog';
     const caseName = this.pendingTestCases[index].isCustom ? 'Custom case' : `Case ${index + 1}`;
     dialog.setAttribute('aria-label', `Execution replay · ${caseName}`);
-    dialog.innerHTML = `<div class="zw-replay-sheet"><div class="zw-replay-bar"><div><strong class="zerowait-brand">Execution replay</strong> <span></span></div>
+    dialog.innerHTML = `<div class="zw-replay-sheet"><div class="zw-replay-bar"><div class="zw-replay-heading"><h2>Execution replay</h2><span></span></div>
       <button type="button" class="zw-secondary-action" autofocus>Back to results</button></div><div class="zw-replay-main"></div></div>`;
     dialog.querySelector('span').textContent = caseName;
     dialog.querySelector('button').onclick = () => dialog.close();
@@ -1058,6 +1059,7 @@ class ZeroWait {
     this.finishRun();
     panel.replaceChildren();
     const status = document.createElement('p');
+    status.className = 'zw-replay-status';
     status.textContent = [error, truncated && 'Trace limit reached. Showing the recorded portion.',
       !steps.length && 'No solution steps recorded.'].filter(Boolean).join(' ');
     if (status.textContent) panel.append(status);
@@ -1077,28 +1079,52 @@ class ZeroWait {
       expected?.raw || 'No expected value provided.', expected?.returnCount);
     addOutput('Final replay output', actual === undefined ? 'No result returned.' :
       JSON.stringify(actual), returnCount);
-    panel.append(outputs);
-    if (!steps.length) return;
+    if (!steps.length) {
+      panel.append(outputs);
+      return;
+    }
     const view = document.createElement('section');
     view.className = 'zerowait-debug';
     view.setAttribute('aria-label', 'Execution replay');
     view.innerHTML = `
-      <header><strong>Playback</strong><output></output></header>
-      <div class="zerowait-replay-controls">
-        <button type="button" class="zw-secondary-action" title="Previous step (←)" aria-keyshortcuts="ArrowLeft">Previous</button>
-        <input type="range" min="1" aria-label="Replay step">
-        <button type="button" class="zw-secondary-action" title="Next step (→)" aria-keyshortcuts="ArrowRight">Next</button>
+      <div class="zw-replay-columns">
+        <section class="zw-replay-code" aria-label="Python source">
+          <div class="zerowait-debug-location"></div>
+          <div class="zerowait-debug-source" tabindex="0" aria-label="Source lines"></div>
+        </section>
+        <aside class="zw-replay-inspector">
+          <div class="zw-replay-locals"><table class="zw-replay-vars"><caption>Local variables</caption><thead><tr><th scope="col">Name</th><th scope="col">Value</th></tr></thead><tbody></tbody></table></div>
+          <section class="zw-replay-printed" hidden>
+            <h3>Printed output</h3>
+            <pre class="zerowait-value"></pre>
+          </section>
+        </aside>
       </div>
-      <div class="zw-replay-columns"><section><div class="zerowait-debug-location"></div>
-      <div class="zerowait-debug-source"></div>
-      </section><aside><table class="zw-replay-vars"><caption>Local variables</caption><thead><tr><th scope="col">Name</th><th scope="col">Value</th></tr></thead><tbody></tbody></table></aside></div>`;
+      <div class="zerowait-replay-controls">
+        <output></output>
+        <input type="range" min="1" aria-label="Replay step">
+        <button type="button" class="zw-secondary-action" title="Previous step (←)" aria-keyshortcuts="ArrowLeft">Previous</button>
+        <button type="button" class="zw-secondary-action" title="Next step (→)" aria-keyshortcuts="ArrowRight">Next</button>
+      </div>`;
     panel.append(view);
+    const inspector = view.querySelector('.zw-replay-inspector');
+    inspector.append(outputs);
     const [previous, next] = view.querySelectorAll('button');
     const slider = view.querySelector('input');
     slider.max = steps.length;
     slider.disabled = steps.length === 1;
     const source = view.querySelector('.zerowait-debug-source');
     const variables = view.querySelector('tbody');
+    const printed = view.querySelector('.zw-replay-printed');
+    const printedValue = printed.querySelector('pre');
+    let printedText = '';
+    const printOffsets = steps.map(step => {
+      printedText += step.printed ?? '';
+      return printedText.length;
+    });
+    const returned = document.createElement('span');
+    returned.className = 'zw-replay-return';
+    returned.hidden = true;
     lines.forEach((line, index) => {
       const row = document.createElement('div');
       const number = document.createElement('span');
@@ -1109,6 +1135,20 @@ class ZeroWait {
       source.append(row);
     });
     let cursor = 0;
+    const walkthrough = this.pointerWalkthrough(inspector, steps, () => cursor);
+    const revealCurrentLine = () => {
+      const active = source.querySelector('.current');
+      if (!active) return;
+      const lineBounds = active.getBoundingClientRect();
+      const paneBounds = source.getBoundingClientRect();
+      if (lineBounds.top < paneBounds.top) source.scrollTop += lineBounds.top - paneBounds.top;
+      else if (lineBounds.bottom > paneBounds.bottom) source.scrollTop += lineBounds.bottom - paneBounds.bottom;
+    };
+    if (window.ResizeObserver) {
+      const observer = new ResizeObserver(revealCurrentLine);
+      observer.observe(source);
+      panel.closest('dialog')?.addEventListener('close', () => observer.disconnect(), {once: true});
+    }
     const render = () => {
       const step = steps[cursor];
       const position = `Step ${cursor + 1}/${steps.length}`;
@@ -1120,7 +1160,15 @@ class ZeroWait {
       source.querySelector('.current')?.classList.remove('current');
       const active = source.children[step.line - 1];
       active?.classList.add('current');
-      active?.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
+      returned.hidden = step.returned === undefined;
+      if (!returned.hidden) {
+        returned.textContent = `Returned ${step.returned}`;
+        active?.append(returned);
+      }
+      const outputLength = printOffsets[cursor];
+      printed.hidden = outputLength === 0;
+      printedValue.textContent = printedText.slice(0, outputLength);
+      revealCurrentLine();
       variables.replaceChildren();
       for (const [name, value] of Object.entries(step.values)) {
         if (name === 'self' && value === '<object>') continue;
@@ -1136,12 +1184,14 @@ class ZeroWait {
         empty.colSpan = 2;
         empty.textContent = 'No local values to display.';
       }
+      walkthrough();
       previous.disabled = cursor === 0;
       next.disabled = cursor === steps.length - 1;
     };
     const dialog = panel.closest('dialog');
     dialog?.addEventListener('keydown', event => {
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.target.tagName === 'SELECT') return;
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
       event.stopPropagation();
@@ -1152,6 +1202,112 @@ class ZeroWait {
     previous.onclick = () => { cursor--; render(); };
     next.onclick = () => { cursor++; render(); };
     render();
+  }
+
+  pointerWalkthrough(inspector, steps, position) {
+    const names = field => [...new Set(steps.flatMap(step => Object.keys(step[field] || {})))];
+    const sequences = names('sequences');
+    const indices = names('indices');
+    if (!sequences.length || indices.length < 2) return () => {};
+
+    const box = document.createElement('details');
+    box.open = true;
+    box.className = 'zw-walkthrough';
+    box.innerHTML = `<summary>Two-pointer walkthrough</summary>
+      <div class="zw-lanes"></div>
+      <details class="zw-pointer-settings"><summary>Choose variables</summary><div></div></details>`;
+    inspector.prepend(box);
+    const lanes = [];
+    const select = (options, label, initial) => {
+      const field = document.createElement('select');
+      field.setAttribute('aria-label', label);
+      options.forEach(name => {
+        const option = document.createElement('option');
+        option.textContent = name;
+        field.append(option);
+      });
+      field.value = initial;
+      field.onchange = () => { last = -1; draw(); };
+      return field;
+    };
+    for (let n = 0; n < 2; n++) {
+      const lane = document.createElement('div');
+      const seq = select(sequences, `Sequence ${n + 1}`, sequences[n] || sequences[0]);
+      const idx = select(indices, `Pointer ${n + 1}`, indices[n]);
+      const cells = document.createElement('div');
+      cells.className = 'zw-pointer-cells';
+      const settings = document.createElement('div');
+      for (const [caption, field] of [[`Sequence ${n + 1}`, seq], [`Pointer ${n + 1}`, idx]]) {
+        const label = document.createElement('label');
+        label.append(caption, field);
+        settings.append(label);
+      }
+      box.querySelector('.zw-pointer-settings > div').append(settings);
+      const heading = document.createElement('div');
+      heading.className = 'zw-lane-label';
+      const sequenceName = document.createElement('strong');
+      const pointerValue = document.createElement('small');
+      heading.append(sequenceName, pointerValue);
+      lane.append(heading, cells);
+      box.querySelector('.zw-lanes').append(lane);
+      lanes.push({seq, idx, cells, sequenceName, pointerValue});
+    }
+    let last = -1;
+    function draw() {
+      if (!box.open) { last = -1; return; }
+      const pos = position();
+      const step = steps[pos];
+      lanes.forEach(({seq, idx, cells, sequenceName, pointerValue}) => {
+        const data = step.sequences?.[seq.value];
+        const index = step.indices?.[idx.value];
+        sequenceName.textContent = seq.value;
+        pointerValue.textContent = `${idx.value} = ${index ?? '—'}`;
+        const old = steps[last];
+        const prior = old?.indices?.[idx.value];
+        const adjacent = old?.frame === step.frame && Math.abs(last - pos) === 1;
+        const oldMarker = cells.querySelector('b')?.getBoundingClientRect();
+        cells.replaceChildren();
+        if (!data) { cells.textContent = 'Sequence unavailable at this step.'; return; }
+        const labels = [...data.cells];
+        if (data.length > labels.length) labels.push('…');
+        labels.push('End');
+        const offset = index < 0 ? data.length + index : index;
+        const priorOffset = prior < 0 ? (old?.sequences?.[seq.value]?.length ?? 0) + prior : prior;
+        const active = index === data.length ? labels.length - 1 :
+          offset >= 0 && offset < data.cells.length ? offset : -1;
+        labels.forEach((label, i) => {
+          const cell = document.createElement('span');
+          cell.textContent = label;
+          cell.dataset.position = i === labels.length - 1 ? String(data.length) :
+            i < data.cells.length ? String(i) : '';
+          if (i === labels.length - 1) cell.classList.add('zw-pointer-end');
+          if (i === active) {
+            cell.classList.add('active');
+            const marker = document.createElement('b');
+            marker.textContent = index < 0 ? `${idx.value}=${index}` : idx.value;
+            cell.append(marker);
+          }
+          if (adjacent && prior !== index && i === priorOffset && i < data.cells.length) cell.classList.add('departed');
+          cells.append(cell);
+        });
+        const marker = cells.querySelector('b');
+        if (marker) {
+          const bounds = marker.parentElement.getBoundingClientRect();
+          const lane = cells.getBoundingClientRect();
+          if (bounds.left < lane.left) cells.scrollLeft += bounds.left - lane.left;
+          else if (bounds.right > lane.right) cells.scrollLeft += bounds.right - lane.right;
+        }
+        if (marker && oldMarker && adjacent && prior !== index &&
+            !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+          const delta = oldMarker.left - marker.getBoundingClientRect().left;
+          marker.animate?.([{transform: `translateX(${delta}px)`}, {transform: 'none'}], 220);
+        }
+        if (active < 0) cells.append(index === undefined ? 'Pointer unassigned' : `${idx.value} = ${index} (outside displayed cells)`);
+      });
+      last = pos;
+    }
+    box.ontoggle = draw;
+    return draw;
   }
 
   displayError(errorMessage) {

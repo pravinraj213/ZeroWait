@@ -1,26 +1,22 @@
 # ZeroWait
 
-**A shorter edit → test → debug loop for LeetCode Python solutions.**
+**Python tests and execution replay for LeetCode.**
 
-ZeroWait is a Chrome/Edge extension that runs visible LeetCode examples and a custom test locally in your browser using [Pyodide](https://pyodide.org/). It adds a **Test** button alongside LeetCode's controls and shows results without sending a run to the remote judge.
+ZeroWait is a Chrome and Edge extension for testing LeetCode Python 3 solutions. Use **Test** to run visible examples and an optional custom case in your browser. Use **Replay** to step through a case, inspect local variables, and follow two pointers through strings or lists.
 
 Version **0.3.0** · Manifest V3 · Python 3 via Pyodide 0.26.4 · [MIT license](LICENSE)
 
 This is an experimental local checker. Passing its examples does not mean a solution passes LeetCode's hidden tests. Use LeetCode **Run** and **Submit** for official validation. See [known issues](ISSUES.md) for compatibility limits.
 
-## Why ZeroWait?
-
-Repeated remote runs can interrupt the edit–test loop. ZeroWait runs examples on your device so you can inspect output, exceptions, and a custom case without waiting for another judge execution. It has no application backend or separate account.
-
 ## Features
 
 - Local Python execution in a **Web Worker**, off the page's main thread.
 - Visible examples loaded with problem metadata, with a rendered-description fallback.
-- Custom test input with optional expected output and inline validation.
+- One custom case per problem, with named input fields when metadata is available, optional expected output, and inline validation.
 - Common primitive/array inputs, `ListNode`, `TreeNode`, and metadata-backed design classes with method sequences.
 - In-place results and selected “return k, inspect the first k elements” conventions.
-- Results panel with output differences, captured stdout/stderr, errors, timing, per-case progress, copy controls, and collapsible cases.
-- Full-screen execution replay for individual examples and custom cases, with highlighted source and a local-variable table.
+- Movable results panel with run progress, output differences, combined stdout and stderr, errors, timings, copy controls, and expandable cases.
+- Execution replay for individual examples and custom cases, with highlighted source, local variable previews, and an optional two-pointer walkthrough.
 - **Alt+Enter** shortcut and dark-mode styling.
 - A run timeout that terminates and restarts the worker when execution hangs.
 
@@ -38,7 +34,9 @@ cd ZeroWait
 1. Open `chrome://extensions/` or `edge://extensions/`.
 2. Enable **Developer mode**.
 3. Select **Load unpacked** and choose the repository root containing `manifest.json`.
-4. Open or reload a problem at `https://leetcode.com/problems/`.
+4. Open or reload a problem page on `leetcode.com`.
+
+The browser lists the extension as **ZeroWait - Python Tests & Replay for LeetCode**.
 
 No build step, npm installation, or Python installation is needed to use the extension. Loading unpacked is the supported installation path.
 
@@ -50,30 +48,29 @@ No build step, npm installation, or Python installation is needed to use the ext
 4. Inspect each case's input, expected output, actual output, printed text, and errors.
 5. Edit and run again. Use LeetCode **Submit** when ready to check hidden cases.
 
+Drag the results panel by its header to move it. Use **Reset position** to return it to its default corner. Use **Expand all** to open the case details or **Show errors only** to focus on failed cases when there are failures.
+
 ### Replay a case
 
 After running **Test**, choose **Replay** in the case header to open the full-screen debugger. ZeroWait reruns that input using the source captured for the test run. Use **←** and **→**, the **Previous** and **Next** buttons, or the step slider to inspect the highlighted line and its local variables. Click outside the replay box, press **Esc**, or choose **Back to results** to return to the case. The expected output and final replay output stay visible as you step through the recording. Line snapshots show values before the line executes. Run **Test** again to include editor changes.
 
-Replay previews up to 12 local bindings per step. It shortens collections and strings, marks cycles, and displays custom objects as placeholders. Recording stops at 500 steps or 256 KiB of serialized steps. If execution times out, the panel retains steps received before the worker restarted.
+Replay records line, return, and exception events from solution functions. It previews up to 12 local bindings per step, shortens collections and strings, marks cycles, and displays custom objects as placeholders. The trace stores up to 500 steps or 256 KiB of serialized steps. If replay reaches its five-second timeout, the panel shows the steps received so far and restarts the worker.
+
+On a return step, the source line shows the value Python returned, including the result of an inline calculation. Output from `print()` appears under **Printed output** as you step forward and rewind. Python evaluates each expression normally during the replay run. The display uses the resulting return value and captured output.
+
+### Follow two pointers
+
+The **Two-pointer walkthrough** opens automatically when the captured locals include a string or list and at least two eligible integer variables across the recording. Use **Choose variables** to select a sequence and an index for each row. Both pointers can use the same sequence. Each row previews the first 24 elements and marks the one-past-the-end position with **End**. Negative indices highlight the corresponding element when it is visible.
+
+Use the replay controls to see both pointer positions update with each step. The walkthrough, locals, and outputs sit beside the source on wide screens and below it on narrow screens. Reduced-motion mode shows the highlighted positions without animation.
 
 ### Add a custom test
 
-Open **Custom Test Case** in the results panel. Enter one JSON value per line in the displayed parameter order. For Two Sum (`nums`, then `target`):
-
-```text
-[2,7,11,15]
-9
-```
-
-Optional expected output:
-
-```json
-[0,1]
-```
+Open **Custom test case** in the results panel. Enter one JSON value in each named field. If there is a single **Input** field, enter one value per line in parameter order. For Two Sum, enter `[2,7,11,15]` for `nums` and `9` for `target`. You can enter `[0,1]` in **Expected output**. For design problems, enter the operation names in **Operations** and the corresponding array of argument lists in **Arguments**.
 
 Click **Run all tests** or press **Ctrl+Enter / Cmd+Enter** in the custom editor. This runs visible examples plus your saved custom case. Leave expected output blank to inspect the result manually; entering `null` means the expected value is explicitly null.
 
-Drafts and the last valid custom case are kept per problem in page-session memory. **Clear** removes them without running tests. Reloading loses them. Linked-list, tree, and design inputs depend on available metadata; generic fallback parsing cannot reliably replace it.
+The current draft and last saved case are kept per problem until the page reloads. **Clear** removes both without running tests. **Delete custom test** in the custom result header removes the case and reruns the visible examples. Linked-list, tree, and design inputs depend on problem metadata for type and operation details.
 
 ## How it works
 
@@ -87,20 +84,21 @@ Problem metadata / examples ── content.js
                          Pyodide + harness.py
                                   │ outputs, errors, timing
                                   ▼
-                         Local results panel
+                    Local results and replay UI
 ```
 
 1. `page-bridge.js` runs in the page's MAIN world and reads the Monaco editor model. It replies through `window.postMessage`; the content script also has editor extraction fallbacks.
 2. `content.js` requests the current problem's signature, types, and visible examples from LeetCode's same-origin `/graphql/` endpoint. It caches metadata in page-session memory and falls back to parsing the rendered description if the request fails.
 3. `pyodide-worker.js` loads the pinned Pyodide runtime from jsDelivr and the bundled `harness.py`. The worker remains available for later runs on that page until restarted or the page closes.
-4. The harness creates a fresh solution namespace per case, converts supported JSON inputs to Python objects, executes the solution, captures stdout/stderr and exceptions, and serializes the result.
+4. The harness creates a fresh solution namespace per case, converts supported JSON inputs to Python objects, runs the solution, combines stdout and stderr in a bounded buffer, and serializes the result or exception.
 5. The content script compares outputs and displays local verdicts. A case without a known expected value is marked for review rather than passed.
 6. Each case has a 5-second execution budget. A timeout terminates the worker and requires runtime initialization again; completed results from that run are not retained.
+7. Replay runs one case through the harness with Python tracing enabled. The worker streams snapshots to the content script and sends the final output or error separately.
 
 ## Privacy, permissions, and network access
 
 - There is no ZeroWait backend, telemetry service, or account system. The normal run pipeline does not upload solution code or custom input to a ZeroWait server or invoke LeetCode's judge.
-- Metadata requests send the problem slug to **LeetCode** using browser credentials and the CSRF cookie. They do not include solution code or custom input.
+- The read-only problem metadata query sends the slug to **LeetCode** using the browser's existing same-origin session and CSRF cookie. ZeroWait falls back to the page description if the request fails or redirects. ZeroWait makes no sign-in or sign-out requests and does not write or clear session cookies.
 - **jsDelivr** serves the pinned Pyodide runtime and assets. Availability and cold-start time depend on that download and browser caching.
 - The manifest declares host access to `https://leetcode.com/*`; content scripts match problem pages. It requests no additional extension API permissions and exposes worker/harness files to that host.
 - Code and tests move through page messages and a local worker. This is not a hardened sandbox for hostile code: page scripts can observe page messaging, and Python through Pyodide can access worker/browser capabilities. Run code you trust.
@@ -134,9 +132,9 @@ npm ci
 npm test
 ```
 
-The suite checks Group Anagrams with order-independent groups and preserves nested order for general comparisons. It runs bundled problem fixtures through the real parser, Pyodide harness, and grader, and checks custom-input behavior in jsdom. It does not launch a real extension or replace manual integration testing. CI runs the same suite.
+The suite runs bundled problem fixtures through the parser, Pyodide harness, and grader. It covers Group Anagrams comparison, custom inputs, replay output and trace limits, keyboard stepping, and pointer positions. UI checks use jsdom. CI runs the same suite, and live extension behavior requires manual verification.
 
-After editing, reload the extension and LeetCode tab. Before a release, manually check Chrome and Edge with primitive/list, linked-list, tree, design, and mutation problems. Also check custom inputs, syntax/runtime errors, timeouts, navigation, toolbar rerenders, and dark mode.
+After editing, reload the extension and LeetCode tab. Before a release, manually check Chrome and Edge with primitive/list, linked-list, tree, design, and mutation problems. Check custom inputs, syntax and runtime errors, timeouts, and navigation. Verify replay and the walkthrough in both light and dark mode.
 
 ### Project layout
 
@@ -149,7 +147,7 @@ After editing, reload the extension and LeetCode tab. Before a release, manually
 | `dev/` | Checks, bundled fixtures, and optional coverage-survey tools |
 | `ISSUES.md` | Current limitations and release checks |
 | [Design patterns](DESIGN_PATTERNS.md) | Shared theme, controls, and replay layout |
-| `DEBUGGER_DESIGN.md` | Exploratory design for further debugger capabilities |
+| `DEBUGGER_DESIGN.md` | Current replay architecture and historical debugger proposal |
 | `SRS-zerowait.md` | Historical MVP requirements; current behavior is documented here |
 
 ## Contribute and license

@@ -12,7 +12,9 @@ The results panel owns the extension theme. Replay is a native modal dialog moun
 
 ## Replay layout and interaction
 
-Keep Replay visible in a collapsed case header. The dialog names the selected case and keeps playback controls above the source and variable table. At widths of 700px and below, place variables below the source. Disable Previous and Next at the ends of a trace. A click outside the sheet, Escape, or Back to results dismisses the dialog and return focus to its trigger.
+Keep Replay visible in a collapsed case header. The dialog names the selected case and keeps playback controls at the bottom of the viewport. On wide screens the source scrolls independently of the inspector, which holds the optional two-pointer walkthrough, local variables, and outputs. At widths of 720px and below, the inspector sits below the source. Disable Previous and Next at the ends of a trace. A click outside the sheet, Escape, or Back to results dismisses the dialog and returns focus to its trigger.
+
+Keep the two-pointer walkthrough collapsible. Give each pointer its own sequence and index selectors under **Choose variables**. Move the pointer markers with the current replay step and respect reduced-motion preferences.
 
 ## Checking a theme change
 

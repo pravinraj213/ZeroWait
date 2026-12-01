@@ -18,6 +18,31 @@ const problem = slug => {
   return { meta: JSON.parse(q.metaData), examples: q.exampleTestcaseList, exampleText: q.exampleTestcases, content: q.content };
 };
 const twoSum = problem('two-sum');
+const originalFetch = globalThis.fetch;
+try {
+  document.cookie = 'csrftoken=test-csrf';
+  document.cookie = 'LEETCODE_SESSION=test-session';
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({url, options});
+    return {ok: false, status: 403};
+  };
+  const cookieBefore = document.cookie;
+  assert.equal(await z.fetchProblem('two-sum'), null);
+  assert.equal(document.cookie, cookieBefore);
+  assert.equal(requests.length, 1);
+  const [{url, options}] = requests;
+  assert.equal(url, '/graphql/');
+  assert.equal(options.method, 'POST');
+  assert.equal(options.credentials, 'same-origin');
+  assert.equal(options.redirect, 'error');
+  assert.equal(options.headers['x-csrftoken'], 'test-csrf');
+  const request = JSON.parse(options.body);
+  assert.match(request.query, /^query zerowaitQuestion\b/);
+  assert.deepEqual(request.variables, {titleSlug: 'two-sum'});
+} finally {
+  globalThis.fetch = originalFetch;
+}
 const tc = z.createCustomTestCase({ input: '[2,7]\n9', expected: 'null' }, twoSum);
 assert.deepEqual(tc.spec.args, [[2,7], 9]);
 assert.deepEqual(tc.spec.paramNames, ['nums', 'target']);

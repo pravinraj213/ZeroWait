@@ -2,7 +2,7 @@
 ## ZeroWait — LeetCode Local Test Runner (Browser Extension, Python 3 Only)
 
 **Version:** 0.1 (MVP scope)
-**Status:** Draft
+**Status:** Historical MVP draft. See the [README](README.md) for current functionality.
 
 ---
 

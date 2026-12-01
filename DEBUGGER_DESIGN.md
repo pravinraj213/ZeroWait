@@ -1,12 +1,19 @@
 # ZeroWait Debugger Design
 
-**A local Python debugger for LeetCode solutions, matching and exceeding LeetCode Premium capabilities.**
+## Current implementation
 
-Version: 0.1.0-draft · Status: Design Phase · Target: ZeroWait 0.4.0+
+**Replay** reruns one case using the source and inputs captured by the most recent test run. The modal shows the expected output, the final replay output, the active source line, and local variable previews. The walkthrough can display two selected integer indices over captured strings or lists and reveal their movement one recorded step at a time. Playback navigates a trace after recording. See the [replay and walkthrough instructions](README.md#replay-a-case).
 
-> Feasibility note: This is exploratory, not an implementation specification. Start with one-case, bounded record-and-replay and measure it in a real browser. Interactive pausing, the example APIs, schedule, and competitor claims below are unverified. Snapshots must define pre-line state, call/return/exception events, cycles, mutable values, serialization limits, truncation, and partial results on failure. Usage metrics require an explicit, privacy-preserving collection method; ZeroWait currently has no telemetry. An uncached runtime requires a network connection.
+- `content.js` opens the modal, sends the saved source and case specification to the existing worker, and collects snapshots for the active run ID.
+- `pyodide-worker.js` calls `zw_replay` in `harness.py`. Python tracing captures solution-function line, return, and exception events. A line event shows local values before that line executes. Snapshots include the observed return value at a return instruction and any newly captured stdout or stderr since the previous snapshot.
+- The worker sends each snapshot in a `step` message and sends output or error details in `replay-end`. Tracing stops at 500 snapshots or 256 KiB. The harness can still finish and return its output after reaching the trace cap.
+- After five seconds, the content script renders the snapshots it has received and restarts the worker. Closing the modal while it is recording cancels the recording and restarts the worker.
 
-## Overview
+## Historical debugger proposal
+
+The following draft captures the original design ideas. Its sample APIs, release targets, and competitor comparisons are unverified.
+
+### Overview
 
 This document describes a planned debugger feature for ZeroWait that will provide step-through execution, variable inspection, and interactive debugging for LeetCode Python solutions—all running locally in the browser via Pyodide.
 

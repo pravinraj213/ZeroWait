@@ -33,9 +33,9 @@ For feature requests, describe the user problem, proposed behavior, and trade-of
 
 ## Verify and submit
 
-Run `cd dev && npm ci && npm test`. The suite checks fixtures with Pyodide and jsdom; it does not test a live browser extension.
+Run `cd dev && npm ci && npm test`. The suite checks fixtures, custom inputs, replay, and pointer movement using Pyodide and jsdom. Check live extension behavior separately in a browser.
 
-For page integration or runtime changes, manually test Chrome and Edge on primitive/list, linked-list, tree, design, and in-place problems. Also check custom inputs, wrong answers, exceptions, timeouts, navigation, toolbar rerenders, and dark mode. Confirm native Run/Submit still work.
+For page integration or runtime changes, manually test Chrome and Edge on primitive/list, linked-list, tree, design, and in-place problems. Also check custom inputs, wrong answers, exceptions, timeouts, navigation, toolbar rerenders, and dark mode. For replay changes, verify keyboard stepping, pointer movement, and focus restoration. Confirm native Run and Submit still work.
 
 Open a pull request describing the problem, resulting behavior, checks performed, and remaining limitations. Clearly state whether live browser checks were performed; do not present fixture checks as live verification.
 

@@ -1,26 +1,25 @@
 # ZeroWait
 
-**Python tests and execution replay for LeetCode.**
+**Find where your LeetCode solution goes off track.**
 
-ZeroWait is a Chrome and Edge extension for testing LeetCode Python 3 solutions. Use **Test** to run visible examples and an optional custom case in your browser. Use **Replay** to step through a case, inspect local variables, and follow two pointers through strings or lists.
+ZeroWait is a free, open-source Chrome and Edge extension for practicing Python 3 on LeetCode. When a case fails, replay it line by line to see what Python evaluated, which conditions were true, and where your variables changed.
 
-Version **0.3.0** · Manifest V3 · Python 3 via Pyodide 0.26.4 · [MIT license](LICENSE)
+[Install on Chrome or Edge](#install) · [Replay your first case](#replay-a-case)
 
-This is an experimental local checker. Passing its examples does not mean a solution passes LeetCode's hidden tests. Use LeetCode **Run** and **Submit** for official validation. See [known issues](ISSUES.md) for compatibility limits.
+## What you can do
 
-## Features
+- **Try the edge case you have in mind.** Run the visible examples or add a custom input. See expected and actual output together, along with print statements and errors.
+- **See what changed.** Step forward or backward through a case to inspect expression values, true or false conditions, and highlighted changes such as `i: 0 → 1`.
+- **Follow both pointers.** Turn on **Two pointers**, choose your index variables, and watch them move through a list or string as you step.
+- **Stay on the problem page.** Press **Alt+Enter** to test directly in your browser. ZeroWait runs your Python in a local worker and requires no ZeroWait account.
 
-- Local Python execution in a **Web Worker**, off the page's main thread.
-- Visible examples loaded with problem metadata, with a rendered-description fallback.
-- One custom case per problem, with named input fields when metadata is available, optional expected output, and inline validation.
-- Common primitive/array inputs, `ListNode`, `TreeNode`, and metadata-backed design classes with method sequences.
-- In-place results and selected “return k, inspect the first k elements” conventions.
-- Movable results panel with run progress, output differences, combined stdout and stderr, errors, timings, copy controls, and expandable cases.
-- Execution replay for individual examples and custom cases, with highlighted source, local variable previews, and an optional two-pointer walkthrough.
-- **Alt+Enter** shortcut and dark-mode styling.
-- A run timeout that terminates and restarts the worker when execution hangs.
+## Why choose ZeroWait?
 
-Support varies by problem format. Comparison uses an absolute numeric tolerance of `1e-5` and can ignore outer collection order when the description indicates it. Group Anagrams also supports unordered groups and elements. This is not LeetCode's complete checker.
+ZeroWait is a good fit when you're practicing Python on LeetCode and want to understand a failing example or edge case. **Run the test, open Replay from its result, and rewind to the step where the output started to go wrong.** For a palindrome solution, you can see the exact characters being compared, the comparison's result, and how each pointer moved in that same replay.
+
+- **LeetCode Premium's debugger** is built for setting breakpoints and stepping through a live run in the editor. ZeroWait gives you a free, recorded Python walkthrough you can rewind and revisit with the step slider. [LeetCode Premium](https://leetcode.com/subscribe/)
+- **Browser tracers such as CodeTracer** also offer local replay and can be a good fit for grid problems. ZeroWait focuses on the workflow from an example or custom test result to its expression values, highlighted variable changes, and two selectable index tracks. [CodeTracer for LeetCode](https://chromewebstore.google.com/detail/codetracer-for-leetcode/ndgfobmahdhhcoehbakejdacdeohblel)
+- **VS Code debuggers** are useful when you want breakpoints in your local project. ZeroWait keeps the test and replay on the LeetCode page, with Python running in your browser. [Debugger for LeetCode on VS Code](https://marketplace.visualstudio.com/items?itemName=bindsi.leetcode-debug)
 
 ## Install
 
@@ -39,6 +38,8 @@ cd ZeroWait
 The browser lists the extension as **ZeroWait - Python Tests & Replay for LeetCode**.
 
 No build step, npm installation, or Python installation is needed to use the extension. Loading unpacked is the supported installation path.
+
+Version **0.3.0** · Manifest V3 · Python 3 via Pyodide 0.26.4 · [MIT license](LICENSE)
 
 ## Use it
 
@@ -106,6 +107,8 @@ Problem metadata / examples ── content.js
 This is not a fully offline tool: loading LeetCode and obtaining uncached runtime/problem resources require a network connection.
 
 ## Limitations and known issues
+
+The local runner handles common primitives and arrays, `ListNode`, `TreeNode`, metadata-backed design classes, and selected in-place output conventions. Numeric comparisons use an absolute tolerance of `1e-5`. The runner supports unordered results for recognized cases, including unordered groups and elements in Group Anagrams.
 
 | Issue | Practical impact |
 | --- | --- |

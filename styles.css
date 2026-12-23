@@ -501,7 +501,10 @@ dialog.zerowait-replay-dialog {
 .zw-walkthrough:has(input:checked) { border-color: var(--zw-border); background: var(--zw-surface); }
 .zw-pointer-toolbar { padding-inline: 10px; }
 .zw-pointer-toolbar label { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; font-weight: 600; cursor: pointer; }
+.zw-pointer-toolbar label:has(input:disabled) { cursor: not-allowed; opacity: .65; }
 .zw-pointer-toolbar input { margin: 0; accent-color: var(--zw-accent); cursor: pointer; }
+.zw-pointer-toolbar input:disabled { cursor: not-allowed; }
+.zw-pointer-wip { font-size: 11px; font-weight: 500; color: var(--zw-muted); }
 .zw-pointer-settings { padding: 4px 12px; border-top: 1px solid var(--zw-border); font-size: 12px; }
 .zw-pointer-settings > div { display: grid; gap: 8px; padding-block: 4px 8px; }
 .zw-pointer-settings > div > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

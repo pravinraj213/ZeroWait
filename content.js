@@ -342,11 +342,8 @@ class ZeroWait {
   // Code extraction
   // ---------------------------------------------------------------------------
 
-  /**
-   * Ask the MAIN-world bridge for the Monaco model contents; fall back to the rendered DOM.
-   */
-  async getUserCode() {
-    const fromBridge = await new Promise((resolve) => {
+  requestBridge(type, payload = {}, timeoutMs = BRIDGE_TIMEOUT_MS) {
+    return new Promise((resolve) => {
       const id = ++this.bridgeRequestId;
       const onMessage = (event) => {
         if (event.source !== window || event.data?.source !== 'zerowait-bridge' || event.data.id !== id) return;
@@ -357,10 +354,17 @@ class ZeroWait {
       const timer = setTimeout(() => {
         window.removeEventListener('message', onMessage);
         resolve(null);
-      }, BRIDGE_TIMEOUT_MS);
+      }, timeoutMs);
       window.addEventListener('message', onMessage);
-      window.postMessage({ source: 'zerowait-content', type: 'get-code', id }, window.location.origin);
+      window.postMessage({ source: 'zerowait-content', type, id, ...payload }, window.location.origin);
     });
+  }
+
+  /**
+   * Ask the MAIN-world bridge for the Monaco model contents; fall back to the rendered DOM.
+   */
+  async getUserCode() {
+    const fromBridge = await this.requestBridge('get-code');
 
     if (fromBridge?.code) {
       if (fromBridge.language && !/python/i.test(fromBridge.language)) {
@@ -395,55 +399,94 @@ class ZeroWait {
     return match ? match[1] : null;
   }
 
+  parseQuestionPayload(question) {
+    if (!question?.metaData) return null;
+    return {
+      meta: JSON.parse(question.metaData),
+      examples: question.exampleTestcaseList || null,
+      exampleText: question.exampleTestcases || '',
+      content: question.content || ''
+    };
+  }
+
+  /**
+   * Read problem metadata embedded in Next.js __NEXT_DATA__ when it matches the active slug.
+   */
+  extractProblemFromPageData(slug) {
+    try {
+      const raw = document.getElementById('__NEXT_DATA__')?.textContent;
+      if (!raw) return null;
+      const root = JSON.parse(raw);
+      const queue = [root?.props?.pageProps];
+      const seen = new Set();
+      while (queue.length) {
+        const node = queue.shift();
+        if (!node || typeof node !== 'object' || seen.has(node)) continue;
+        seen.add(node);
+        const q = node.question;
+        if (q && typeof q === 'object' && q.titleSlug === slug && q.metaData) {
+          return this.parseQuestionPayload(q);
+        }
+        for (const value of Array.isArray(node) ? node : Object.values(node)) {
+          if (value && typeof value === 'object') queue.push(value);
+        }
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
   async fetchProblem(slug) {
     if (this.problemCache.has(slug)) return this.problemCache.get(slug);
 
+    const fromPageData = this.extractProblemFromPageData(slug);
+    if (fromPageData) {
+      this.problemCache.set(slug, fromPageData);
+      return fromPageData;
+    }
+
+    const query = `query ($titleSlug: String!) {
+      question(titleSlug: $titleSlug) { metaData exampleTestcaseList exampleTestcases content }
+    }`;
+
     try {
-      const csrf = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/)?.[1];
-      
-      // The metadata query uses LeetCode's existing CSRF token. Fall back to the page when it is absent.
-      if (!csrf) {
-        console.warn('[ZeroWait] CSRF token not found, skipping metadata fetch (will parse from page)');
+      let result = null;
+      if (document.documentElement?.dataset?.zerowaitBridge === '1') {
+        result = await this.requestBridge('fetch-problem', { slug, query }, 5000);
+      }
+
+      if (!result) {
+        // Never send session/CSRF cookies or accept Set-Cookie on extension metadata fetches.
+        const response = await fetch('/graphql/', {
+          method: 'POST',
+          credentials: 'omit',
+          redirect: 'error',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query, variables: { titleSlug: slug } })
+        });
+        result = {
+          ok: response.ok,
+          status: response.status,
+          json: response.ok ? await response.json() : null
+        };
+      }
+
+      if (result.error) {
+        throw new Error(result.error);
+      }
+
+      if (!result.ok) {
+        console.warn(`[ZeroWait] GraphQL returned ${result.status}, falling back to page parsing`);
         return null;
       }
 
-      const response = await fetch('/graphql/', {
-        method: 'POST',
-        credentials: 'same-origin',
-        redirect: 'error',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-csrftoken': csrf,
-          'x-requested-with': 'XMLHttpRequest'
-        },
-        body: JSON.stringify({
-          operationName: 'zerowaitQuestion',
-          query: `query zerowaitQuestion($titleSlug: String!) {
-            question(titleSlug: $titleSlug) { metaData exampleTestcaseList exampleTestcases content }
-          }`,
-          variables: { titleSlug: slug }
-        })
-      });
-
-      if (!response.ok) {
-        console.warn(`[ZeroWait] GraphQL returned ${response.status}, falling back to page parsing`);
-        return null;
-      }
-
-      const json = await response.json();
-      const question = json?.data?.question;
-      
-      if (!question?.metaData) {
+      const problem = this.parseQuestionPayload(result.json?.data?.question);
+      if (!problem) {
         console.warn('[ZeroWait] Incomplete metadata, falling back to page parsing');
         return null;
       }
 
-      const problem = {
-        meta: JSON.parse(question.metaData),
-        examples: question.exampleTestcaseList || null,
-        exampleText: question.exampleTestcases || '',
-        content: question.content || ''
-      };
       this.problemCache.set(slug, problem);
       return problem;
     } catch (error) {
@@ -1271,7 +1314,7 @@ class ZeroWait {
     box.className = 'zw-walkthrough';
     box.innerHTML = `
       <div class="zw-pointer-toolbar">
-        <label><input type="checkbox" aria-controls="zw-pointer-body"> Two pointers</label>
+        <label title="Feature under work"><input type="checkbox" aria-controls="zw-pointer-body" disabled> Two pointers <span class="zw-pointer-wip">Feature under work</span></label>
       </div>
       <div id="zw-pointer-body" hidden>
         <div class="zw-lanes"></div>

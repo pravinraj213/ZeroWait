@@ -6,6 +6,9 @@
 (() => {
   if (window.__zerowaitBridge) return;
   window.__zerowaitBridge = true;
+  if (document.documentElement) {
+    document.documentElement.dataset.zerowaitBridge = '1';
+  }
 
   function pickModel(monaco) {
     const editors = typeof monaco.editor.getEditors === 'function' ? monaco.editor.getEditors() : [];
@@ -25,20 +28,46 @@
     return candidates[0]?.model || null;
   }
 
-  window.addEventListener('message', (event) => {
-    if (event.source !== window || event.data?.source !== 'zerowait-content' || event.data.type !== 'get-code') return;
+  window.addEventListener('message', async (event) => {
+    if (event.source !== window || event.data?.source !== 'zerowait-content') return;
+    const { type, id, slug, query } = event.data;
 
-    const reply = { source: 'zerowait-bridge', type: 'code', id: event.data.id, code: null, language: null };
-    try {
-      const monaco = window.monaco;
-      const model = monaco?.editor ? pickModel(monaco) : null;
-      if (model) {
-        reply.code = model.getValue();
-        reply.language = model.getLanguageId?.() || null;
+    if (type === 'get-code') {
+      const reply = { source: 'zerowait-bridge', type: 'code', id, code: null, language: null };
+      try {
+        const monaco = window.monaco;
+        const model = monaco?.editor ? pickModel(monaco) : null;
+        if (model) {
+          reply.code = model.getValue();
+          reply.language = model.getLanguageId?.() || null;
+        }
+      } catch (error) {
+        reply.error = String(error);
       }
-    } catch (error) {
-      reply.error = String(error);
+      window.postMessage(reply, window.location.origin);
+      return;
     }
-    window.postMessage(reply, window.location.origin);
+
+    if (type === 'fetch-problem' && typeof slug === 'string' && typeof query === 'string') {
+      const reply = { source: 'zerowait-bridge', type: 'problem', id, ok: false, status: 0, json: null };
+      try {
+        // Use credentials: 'omit' so metadata fetches never send or mutate LeetCode session/CSRF cookies.
+        const response = await fetch('/graphql/', {
+          method: 'POST',
+          credentials: 'omit',
+          redirect: 'error',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query, variables: { titleSlug: slug } })
+        });
+        reply.ok = response.ok;
+        reply.status = response.status;
+        if (response.ok) {
+          reply.json = await response.json();
+        }
+      } catch (error) {
+        reply.error = String(error?.message || error);
+      }
+      window.postMessage(reply, window.location.origin);
+    }
   });
 })();

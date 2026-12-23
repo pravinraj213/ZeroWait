@@ -34,12 +34,26 @@ try {
   const [{url, options}] = requests;
   assert.equal(url, '/graphql/');
   assert.equal(options.method, 'POST');
-  assert.equal(options.credentials, 'same-origin');
+  assert.equal(options.credentials, 'omit');
   assert.equal(options.redirect, 'error');
-  assert.equal(options.headers['x-csrftoken'], 'test-csrf');
+  assert.equal(options.headers['x-csrftoken'], undefined);
   const request = JSON.parse(options.body);
-  assert.match(request.query, /^query zerowaitQuestion\b/);
+  assert.match(request.query, /question\(titleSlug: \$titleSlug\)/);
   assert.deepEqual(request.variables, {titleSlug: 'two-sum'});
+
+  const nextData = document.createElement('script');
+  nextData.id = '__NEXT_DATA__';
+  nextData.type = 'application/json';
+  const rawQuestion = JSON.parse(fs.readFileSync(new URL('data/samples/two-sum.json', import.meta.url))).data.question;
+  nextData.textContent = JSON.stringify({
+    props: { pageProps: { dehydratedState: { queries: [{ state: { data: { question: { ...rawQuestion, titleSlug: 'two-sum' } } } }] } } }
+  });
+  document.body.append(nextData);
+  const fromNextData = await z.fetchProblem('two-sum');
+  assert.equal(fromNextData.meta.name, 'twoSum');
+  assert.equal(requests.length, 1);
+  nextData.remove();
+  z.problemCache.delete('two-sum');
 } finally {
   globalThis.fetch = originalFetch;
 }
@@ -66,6 +80,14 @@ const results = z.pendingTestCases.map(t => ({ input: t.display, expected: t.exp
 z.displayResults(results);
 const query = selector => z.resultsPanel.querySelector(selector);
 const queryAll = selector => [...z.resultsPanel.querySelectorAll(selector)];
+const replayButton = query('[data-replay]');
+assert.equal(replayButton.disabled, false);
+assert.match(replayButton.textContent, /Replay/);
+const pointerInspector = document.createElement('div');
+z.pointerWalkthrough(pointerInspector, [{ sequences: { nums: [1, 2] }, indices: { i: 0, j: 1 } }], () => 0);
+const pointerToggle = pointerInspector.querySelector('.zw-pointer-toolbar input');
+assert.equal(pointerToggle.disabled, true);
+assert.match(pointerInspector.querySelector('.zw-pointer-toolbar').textContent, /Feature under work/);
 query('.zerowait-custom-toggle').click();
 assert.equal(query('.zerowait-custom-container').hidden, false);
 query('.zerowait-custom-run-btn').click();

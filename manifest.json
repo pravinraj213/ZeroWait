@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ZeroWait - Python Tests & Replay for LeetCode",
   "version": "0.3.0",
-  "description": "Run LeetCode Python 3 examples and custom tests locally. Replay a case to inspect execution line by line.",
+  "description": "Test LeetCode Python 3 in your browser. Replay cases line by line to see expression values, branch outcomes, and variable changes.",
   "author": "ZeroWait Contributors",
   "homepage_url": "https://github.com/pravinraj213/ZeroWait",
   "minimum_chrome_version": "111",

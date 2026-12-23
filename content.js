@@ -1133,8 +1133,22 @@ class ZeroWait {
       ? this.caseStatus({error, actual, returnCount}, testCase) : undefined;
     addOutput('Final replay output', actual === undefined ? 'No result returned.' :
       JSON.stringify(actual), returnCount, verdict);
+    const summary = document.createElement('div');
+    summary.className = 'zw-replay-summary';
+    if (testCase?.display) {
+      const inputBox = document.createElement('div');
+      inputBox.className = 'zw-replay-input';
+      const inputLabel = document.createElement('strong');
+      inputLabel.textContent = 'Input';
+      const inputValue = document.createElement('pre');
+      inputValue.className = 'zerowait-value';
+      inputValue.textContent = testCase.display;
+      inputBox.append(inputLabel, inputValue);
+      summary.append(inputBox);
+    }
+    summary.append(outputs);
     if (!steps.length) {
-      panel.append(outputs);
+      panel.append(summary);
       return;
     }
     const view = document.createElement('section');
@@ -1147,6 +1161,10 @@ class ZeroWait {
           <div class="zerowait-debug-source" tabindex="0" aria-label="Source lines"></div>
         </section>
         <aside class="zw-replay-inspector">
+          <section class="zw-replay-structures" hidden>
+            <h3>Active sequences</h3>
+            <div class="zw-structures-list"></div>
+          </section>
           <section class="zw-replay-expressions" hidden>
             <h3>Expressions on this step</h3>
             <dl></dl>
@@ -1160,18 +1178,26 @@ class ZeroWait {
       </div>
       <div class="zerowait-replay-controls">
         <output></output>
-        <input type="range" min="1" aria-label="Replay step">
+        <div class="zw-replay-slider-wrap">
+          <input type="range" min="1" aria-label="Replay step">
+          <div class="zw-replay-ticks" aria-hidden="true"></div>
+        </div>
         <button type="button" class="zw-secondary-action" title="Previous step (←)" aria-keyshortcuts="ArrowLeft">Previous</button>
         <button type="button" class="zw-secondary-action" title="Next step (→)" aria-keyshortcuts="ArrowRight">Next</button>
+        <button type="button" class="zw-secondary-action zw-jump-change" title="Jump to next variable change">Next change</button>
+        <button type="button" class="zw-secondary-action zw-jump-event" title="Jump to next return or exception">Next return/error</button>
       </div>`;
+    view.prepend(summary);
     panel.append(view);
     const inspector = view.querySelector('.zw-replay-inspector');
-    inspector.append(outputs);
-    const [previous, next] = view.querySelectorAll('button');
-    const slider = view.querySelector('input');
+    const [previous, next, jumpChange, jumpEvent] = view.querySelectorAll('.zerowait-replay-controls button');
+    const slider = view.querySelector('input[type="range"]');
+    const ticks = view.querySelector('.zw-replay-ticks');
     slider.max = steps.length;
     slider.disabled = steps.length === 1;
     const source = view.querySelector('.zerowait-debug-source');
+    const structures = view.querySelector('.zw-replay-structures');
+    const structuresList = structures.querySelector('.zw-structures-list');
     const variables = view.querySelector('tbody');
     const expressions = view.querySelector('.zw-replay-expressions');
     const expressionList = expressions.querySelector('dl');
@@ -1185,19 +1211,65 @@ class ZeroWait {
     const evaluations = new Map();
     const lastByFrame = new Map();
     const afterLine = new Map();
+    const executedLines = new Set();
+    const lineHitCount = new Array(steps.length).fill(1);
+    const frameLineHits = new Map();
+    const callStacks = new Array(steps.length);
+    const activeStack = [];
     steps.forEach((step, index) => {
       if (step.evaluated) evaluations.set(step.evaluated.step, step.evaluated.entries);
       const prior = lastByFrame.get(step.frame);
       if (prior !== undefined && steps[prior].event === 'line') afterLine.set(prior, step);
       lastByFrame.set(step.frame, index);
+      executedLines.add(step.line);
+      const hitKey = `${step.frame}:${step.line}`;
+      const hits = (frameLineHits.get(hitKey) || 0) + 1;
+      frameLineHits.set(hitKey, hits);
+      lineHitCount[index] = hits;
+      const stackIdx = activeStack.findIndex(entry => entry.frame === step.frame);
+      if (stackIdx === -1) activeStack.push({ frame: step.frame, fn: step.function });
+      else activeStack.length = stackIdx + 1;
+      callStacks[index] = activeStack.map(entry => entry.fn);
+      if (step.event === 'return' && step.returned !== undefined) activeStack.pop();
     });
+    const stepHasChange = steps.map((step, index) => {
+      const after = afterLine.get(index);
+      if (!after) return false;
+      const names = new Set([...Object.keys(step.values), ...Object.keys(after.values)]);
+      for (const name of names) {
+        const before = Object.hasOwn(step.values, name) ? step.values[name] : undefined;
+        const val = Object.hasOwn(after.values, name) ? after.values[name] : undefined;
+        if (name === 'self' && (before ?? val) === '<object>') continue;
+        if (before !== val && (before !== undefined || !step.localsTruncated) && (val !== undefined || !after.localsTruncated)) return true;
+      }
+      return false;
+    });
+    if (steps.length > 1) {
+      steps.forEach((step, index) => {
+        const kind = step.event === 'exception' ? 'exception' : step.event === 'return' ? 'return' : step.printed ? 'printed' : null;
+        if (!kind) return;
+        const tick = document.createElement('span');
+        tick.className = `zw-replay-tick zw-tick-${kind}`;
+        tick.style.left = `${(index / (steps.length - 1)) * 100}%`;
+        ticks.append(tick);
+      });
+    }
     const returned = document.createElement('span');
     returned.className = 'zw-replay-return';
     returned.hidden = true;
+    const inlineNote = document.createElement('span');
+    inlineNote.className = 'zw-replay-inline';
+    inlineNote.hidden = true;
     lines.forEach((line, index) => {
+      const lineNo = index + 1;
       const row = document.createElement('div');
+      row.dataset.line = lineNo;
+      if (executedLines.has(lineNo)) {
+        row.classList.add('zw-line-clickable');
+        row.title = `Click to jump to line ${lineNo}`;
+      }
       const number = document.createElement('span');
-      number.textContent = index + 1;
+      number.textContent = lineNo;
       const code = document.createElement('code');
       code.textContent = line;
       row.append(number, code);
@@ -1218,6 +1290,67 @@ class ZeroWait {
       observer.observe(source);
       panel.closest('dialog')?.addEventListener('close', () => observer.disconnect(), {once: true});
     }
+    const sourceText = lines.join('\n');
+    const DEFAULT_INDEX_NAME = /^(?:[ijlk]|left|right|mid|lo|hi|low|high|start|end|idx|index|pos|slow|fast|p[12]?)$/;
+    const seqIndexers = new Map();
+    const getIndexers = (seqName) => {
+      if (seqIndexers.has(seqName)) return seqIndexers.get(seqName);
+      const escaped = seqName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const found = new Set();
+      const bracketRe = new RegExp(`\\b${escaped}\\s*\\[([^\\]]+)\\]`, 'g');
+      for (const match of sourceText.matchAll(bracketRe)) {
+        for (const id of match[1].match(/\b[A-Za-z_]\w*\b/g) || []) found.add(id);
+      }
+      seqIndexers.set(seqName, found);
+      return found;
+    };
+    const pickActiveIndex = (seqName, step, prevStep) => {
+      const indexEntries = Object.entries(step.indices || {});
+      const indexers = getIndexers(seqName);
+      const candidates = indexEntries.filter(([name]) =>
+        indexers.size ? indexers.has(name) : DEFAULT_INDEX_NAME.test(name)
+      );
+      if (!candidates.length) return null;
+      const lineText = lines[step.line - 1] || '';
+      const escaped = seqName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const lineBracket = lineText.match(new RegExp(`\\b${escaped}\\s*\\[([^\\]]+)\\]`));
+      if (lineBracket) {
+        const ids = lineBracket[1].match(/\b[A-Za-z_]\w*\b/g) || [];
+        const match = candidates.find(([name]) => ids.includes(name));
+        if (match) return match[1];
+      }
+      const onLine = candidates.find(([name]) => new RegExp(`\\b${name}\\b`).test(lineText));
+      if (onLine) return onLine[1];
+      const changed = prevStep && candidates.find(([name, pos]) => prevStep.indices?.[name] !== pos);
+      return (changed || candidates[0])[1];
+    };
+    const renderStructures = (step, prevStep) => {
+      const seqEntries = Object.entries(step.sequences || {});
+      structures.hidden = !seqEntries.length;
+      structuresList.replaceChildren();
+      if (!seqEntries.length) return;
+      for (const [seqName, seq] of seqEntries) {
+        if (!seq.cells.length) continue;
+        const card = document.createElement('div');
+        card.className = 'zw-structure-card';
+        const title = document.createElement('strong');
+        title.className = 'zw-structure-name';
+        title.textContent = seqName;
+        const cells = document.createElement('div');
+        cells.className = 'zw-structure-cells';
+        const activeIdx = pickActiveIndex(seqName, step, prevStep);
+        seq.cells.forEach((val, idx) => {
+          const cell = document.createElement('code');
+          cell.className = 'zw-structure-cell';
+          if (idx === activeIdx) cell.classList.add('is-pointed');
+          cell.textContent = val;
+          cells.append(cell);
+        });
+        card.append(title, cells);
+        structuresList.append(card);
+      }
+      structures.hidden = !structuresList.children.length;
+    };
     const render = () => {
       const step = steps[cursor];
       const position = `Step ${cursor + 1}/${steps.length}`;
@@ -1225,7 +1358,9 @@ class ZeroWait {
       slider.value = cursor + 1;
       slider.setAttribute('aria-valuetext', position);
       const event = step.event === 'line' ? 'Before line' : step.event === 'return' ? 'Return at line' : 'Exception at line';
-      view.querySelector('.zerowait-debug-location').textContent = `${step.function} · ${event} ${step.line}`;
+      const stackLabel = callStacks[cursor]?.join(' → ') || step.function;
+      const hitLabel = lineHitCount[cursor] > 1 ? ` · Visit #${lineHitCount[cursor]}` : '';
+      view.querySelector('.zerowait-debug-location').textContent = `${stackLabel} · ${event} ${step.line}${hitLabel}`;
       source.querySelector('.current')?.classList.remove('current');
       const active = source.children[step.line - 1];
       active?.classList.add('current');
@@ -1258,6 +1393,11 @@ class ZeroWait {
       const after = afterLine.get(cursor);
       const afterValues = after?.values ?? {};
       const names = new Set([...Object.keys(step.values), ...Object.keys(afterValues)]);
+      const inlineChips = [];
+      const primaryEval = evaluated.find(entry => entry.condition) || evaluated[0];
+      if (primaryEval) {
+        inlineChips.push(primaryEval.condition ? `${primaryEval.expression} → ${primaryEval.value}` : `${primaryEval.expression} = ${primaryEval.value}`);
+      }
       for (const name of names) {
         const before = Object.hasOwn(step.values, name) ? step.values[name] : undefined;
         const value = Object.hasOwn(afterValues, name) ? afterValues[name] : undefined;
@@ -1275,18 +1415,37 @@ class ZeroWait {
           change.className = 'zw-replay-previous';
           change.textContent = before === undefined ? 'New · ' : `${before} → `;
           detail.append(change, value ?? 'Removed');
+          if (inlineChips.length < 3) {
+            inlineChips.push(before === undefined ? `${name} = ${value}` : `${name}: ${before} → ${value ?? 'Removed'}`);
+          }
         } else {
           detail.textContent = before ?? value;
         }
+      }
+      inlineNote.hidden = !inlineChips.length || !active;
+      if (!inlineNote.hidden) {
+        inlineNote.textContent = inlineChips.join(' · ');
+        active.append(inlineNote);
       }
       if (!variables.rows.length) {
         const empty = variables.insertRow().insertCell();
         empty.colSpan = 2;
         empty.textContent = 'No local values to display.';
       }
+      renderStructures(step, cursor > 0 ? steps[cursor - 1] : null);
       walkthrough();
       previous.disabled = cursor === 0;
       next.disabled = cursor === steps.length - 1;
+      jumpChange.disabled = !stepHasChange.some((flag, i) => flag && i > cursor);
+      jumpEvent.disabled = !steps.some((s, i) => i > cursor && (s.event === 'return' || s.event === 'exception'));
+    };
+    source.onclick = (event) => {
+      const row = event.target.closest?.('[data-line]');
+      if (!row) return;
+      const targetLine = Number(row.dataset.line);
+      let target = steps.findIndex((s, i) => i > cursor && s.line === targetLine);
+      if (target === -1) target = steps.findIndex(s => s.line === targetLine);
+      if (target !== -1) { cursor = target; render(); }
     };
     const dialog = panel.closest('dialog');
     dialog?.addEventListener('keydown', event => {
@@ -1301,6 +1460,14 @@ class ZeroWait {
     slider.oninput = () => { cursor = Number(slider.value) - 1; render(); };
     previous.onclick = () => { cursor--; render(); };
     next.onclick = () => { cursor++; render(); };
+    jumpChange.onclick = () => {
+      const target = stepHasChange.findIndex((flag, i) => flag && i > cursor);
+      if (target !== -1) { cursor = target; render(); }
+    };
+    jumpEvent.onclick = () => {
+      const target = steps.findIndex((s, i) => i > cursor && (s.event === 'return' || s.event === 'exception'));
+      if (target !== -1) { cursor = target; render(); }
+    };
     render();
   }
 
@@ -1314,7 +1481,12 @@ class ZeroWait {
     box.className = 'zw-walkthrough';
     box.innerHTML = `
       <div class="zw-pointer-toolbar">
-        <label title="Feature under work"><input type="checkbox" aria-controls="zw-pointer-body" disabled> Two pointers <span class="zw-pointer-wip">Feature under work</span></label>
+        <label class="zw-pointer-switch" title="Feature under work">
+          <input type="checkbox" class="zw-switch-input" aria-controls="zw-pointer-body" disabled>
+          <span class="zw-switch-track" aria-hidden="true"><span class="zw-switch-thumb"></span></span>
+          <span class="zw-pointer-label">Two pointers</span>
+          <span class="zw-pointer-wip">Feature under work</span>
+        </label>
       </div>
       <div id="zw-pointer-body" hidden>
         <div class="zw-lanes"></div>
